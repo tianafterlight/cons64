@@ -20,7 +20,7 @@ assembly.
 |---|---|---|
 | Lists scattered through memory, so walking one is a chain of cache misses | The collector copies each list's cells to consecutive addresses (cdr-chasing) | Done |
 | Odd 36- and 40-bit words to make room for tags | 4 tag bits inside an ordinary 64-bit word, 60-bit payload | Done |
-| Microcoded stack machine | Register machine; each instruction checks tags in the same cycle it executes | Done, but multi-cycle, not yet pipelined |
+| Microcoded stack machine | Register machine with overlapping fetch and execute; tag checks run in execute | Done |
 | One address space, no protection | Pointers cannot be forged: only `CONS` makes one, arithmetic on a pointer traps, indirect jumps need a code-tagged word | Partly: memory safety, no isolation between programs yet |
 | Garbage collection pauses the program | Collection is a hardware state machine, but it still stops the processor while it runs | Not yet |
 | Single processor | Single processor | Not started |
@@ -79,8 +79,10 @@ then collects once.
 | cdr-chasing (default) | 19 of 19 |
 
 Collecting those 40 live cells took 611 clock cycles with cdr-chasing and 571
-without. Register-only instructions take 2 cycles; `CAR`, `CDR` and `CONS`
-take 3.
+without. Once the pipeline is full, register-only instructions can finish
+one per clock. A taken branch or jump adds one cycle to refill the pipeline.
+`CAR` and `CDR` reads from the heap and `CONS` take two execute cycles when
+collection is unnecessary.
 
 These are cycle counts from simulation. Nothing here has been timed on real
 hardware, and the benefit of contiguous lists depends on a cache that this
@@ -90,7 +92,7 @@ design does not have yet.
 
 | Path | Contents |
 |---|---|
-| `rtl/cons64_core.v` | Processor: registers, decode, tag checks |
+| `rtl/cons64_core.v` | Two-stage processor pipeline, register file and tag checks |
 | `rtl/cons64_gc.v` | Allocator and copying collector |
 | `rtl/cons64_top.v` | Core, collector, heap RAM and code ROM wired together |
 | `tb/tb.v` | Testbench and heap invariant checker |
@@ -106,8 +108,7 @@ design does not have yet.
 2. A compiler from a small Lisp subset, so tests are written in Lisp.
 3. Incremental collection with a hardware read barrier (Baker's algorithm), so
    the program keeps running during a collection.
-4. A pipelined core, with a cache in front of the heap to measure what
-   contiguous lists are worth.
+4. Add a cache in front of the heap to measure the effect of contiguous lists.
 5. Vectors, strings and wider integers; arithmetic overflow currently wraps.
 6. Isolation between programs, building on the unforgeable pointers.
 

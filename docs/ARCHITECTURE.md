@@ -89,14 +89,23 @@ was not given, or jump to an address it computed.
 
 ## Core timing
 
-The core is a multi-cycle state machine, not a pipeline.
+The core has two stages, fetch and execute. The synchronous code ROM holds the
+fetched instruction in its output register. On an instruction's final execute
+cycle, the ROM fetches its sequential successor. Execution commits results at
+the same clock edge that captures the successor, which can then read those
+results. Operand tag checks run in the execute stage alongside the operation.
 
-| Instruction | Cycles |
+| Instruction | Execute cycles |
 |---|---|
-| register operations, branches, jumps, `setcar`, `setcdr` | 2 |
-| `car`, `cdr`, `cons` | 3 |
+| Register operations, branches, jumps, `setcar`, `setcdr` | 1 |
+| `car` or `cdr` of NIL | 1 |
+| `car` or `cdr` of a cons, or `cons` without collection | 2 |
 
-Tag checks are part of the execute cycle and add no cycles.
+Reset and taken control transfers need one fetch cycle to fill the pipeline.
+A taken branch or jump discards the sequential word that was fetched during
+execution. A heap operation holds the current instruction until its last cycle.
+Collection also holds the instruction, so a `cons` that retries after collection
+reads the updated register roots.
 
 ## Heap and collector
 
