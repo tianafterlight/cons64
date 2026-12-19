@@ -3,8 +3,8 @@
 // A small register machine whose every register and memory word carries a
 // 4-bit type tag. Tag checks happen in the same cycle as the operation, and
 // no instruction can turn an integer into a pointer, so heap pointers are
-// unforgeable. Multi-cycle (not pipelined): 2 cycles for register
-// operations, 3 for CAR/CDR/CONS.
+// unforgeable. The synchronous ROM output is the register between the
+// fetch stage and the execute stage, which also commits results.
 `include "cons64_defs.vh"
 
 module cons64_core #(
@@ -57,8 +57,6 @@ module cons64_core #(
     // Register file. r0 is never written and always reads NIL.
     reg [63:0] regs [0:15];
 
-    assign rom_addr = pc;
-
     wire [5:0]  op    = rom_q[31:26];
     wire [3:0]  rd    = rom_q[25:22];
     wire [3:0]  ra    = rom_q[21:18];
@@ -84,11 +82,16 @@ module cons64_core #(
 
     reg            rd_we;
     reg [63:0]     rd_wdata;
-    reg            pc_we;
     reg [PCW-1:0]  pc_next;
+    reg            redirect;   // discard the sequential fetch on a taken branch
     reg            fin;        // instruction completes this cycle
     reg            trap;
     reg [3:0]      trap_cause;
+
+    // Fetch the successor as the current instruction commits. Otherwise,
+    // reread the current PC to hold rom_q through heap and collector stalls.
+    // On a redirect, S_FETCH replaces the discarded word with the target.
+    assign rom_addr = fin ? pc_plus1 : pc;
 
     always @* begin
         nstate        = state;
@@ -101,6 +104,7 @@ module cons64_core #(
         gc_start      = 1'b0;
         gc_explicit_n = gc_explicit;
         pc_next       = pc_plus1;
+        redirect      = 1'b0;
         fin           = 1'b0;
         trap          = 1'b0;
         trap_cause    = `CAUSE_NONE;
@@ -184,43 +188,45 @@ module cons64_core #(
             end
 
             `OP_JMP: begin
-                pc_next = imm18[PCW-1:0]; fin = 1'b1;
+                pc_next = imm18[PCW-1:0]; redirect = 1'b1; fin = 1'b1;
             end
             `OP_JAL: begin
                 rd_we = 1'b1;
                 rd_wdata = {`TAG_CODE, {(60-PCW){1'b0}}, pc_plus1};
                 pc_next = imm18[PCW-1:0];
+                redirect = 1'b1;
                 fin = 1'b1;
             end
             // Indirect jumps only go through CODE-tagged words.
             `OP_JR: begin
                 if (ta == `TAG_CODE) begin
-                    pc_next = pa[PCW-1:0]; fin = 1'b1;
+                    pc_next = pa[PCW-1:0]; redirect = 1'b1; fin = 1'b1;
                 end else begin trap = 1'b1; trap_cause = `CAUSE_JUMP; end
             end
 
             // BEQ/BNE compare whole words: this is Lisp EQ.
-            `OP_BEQ: begin
-                if (vd == va) pc_next = imm14[PCW-1:0];
-                fin = 1'b1;
-            end
-            `OP_BNE: begin
-                if (vd != va) pc_next = imm14[PCW-1:0];
+            `OP_BEQ, `OP_BNE: begin
+                if ((vd == va) == (op == `OP_BEQ)) begin
+                    pc_next = imm14[PCW-1:0];
+                    redirect = 1'b1;
+                end
                 fin = 1'b1;
             end
             `OP_BLT: begin
                 if ((td == `TAG_FIXNUM) && (ta == `TAG_FIXNUM)) begin
-                    if ($signed(pd) < $signed(pa)) pc_next = imm14[PCW-1:0];
+                    if ($signed(pd) < $signed(pa)) begin
+                        pc_next = imm14[PCW-1:0];
+                        redirect = 1'b1;
+                    end
                     fin = 1'b1;
                 end else begin trap = 1'b1; trap_cause = `CAUSE_TYPE; end
             end
             // Type-test branches; the tag literal sits in the ra field.
-            `OP_BTAG: begin
-                if (td == ra) pc_next = imm14[PCW-1:0];
-                fin = 1'b1;
-            end
-            `OP_BNTAG: begin
-                if (td != ra) pc_next = imm14[PCW-1:0];
+            `OP_BTAG, `OP_BNTAG: begin
+                if ((td == ra) == (op == `OP_BTAG)) begin
+                    pc_next = imm14[PCW-1:0];
+                    redirect = 1'b1;
+                end
                 fin = 1'b1;
             end
 
@@ -265,8 +271,7 @@ module cons64_core #(
         default: nstate = S_TRAP;
         endcase
 
-        pc_we = fin;
-        if (fin)  nstate = S_FETCH;
+        if (fin)  nstate = redirect ? S_FETCH : S_EXEC;
         if (trap) nstate = S_TRAP;
     end
 
@@ -281,7 +286,7 @@ module cons64_core #(
         end else begin
             state       <= nstate;
             gc_explicit <= gc_explicit_n;
-            if (pc_we) pc <= pc_next;
+            if (fin)   pc <= pc_next;
             if (trap)  cause <= trap_cause;
             if (root_we) begin
                 if (root_idx != 4'd0) regs[root_idx] <= root_wdata;
@@ -294,5 +299,5 @@ module cons64_core #(
     assign root_rdata = regs[root_idx];
     assign halted     = (state == S_HALT);
     assign trapped    = (state == S_TRAP);
-    assign retire     = pc_we;
+    assign retire     = fin;
 endmodule
