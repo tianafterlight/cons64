@@ -33,6 +33,7 @@ OPS = {
     "btag":   (0x14, "rd,tag,addr14"),
     "bntag":  (0x15, "rd,tag,addr14"),
     "gc":     (0x16, ""),
+    "lcode":  (0x17, "rd,addr18"),
 }
 
 # The stack is an ordinary list held in sp, so push and pop are just list

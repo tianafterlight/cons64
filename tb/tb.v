@@ -89,6 +89,43 @@ module tb;
         end
     end
 
+    // Print a value the way Lisp would. Symbols print as #s<id>; the test
+    // runner turns the ids back into names.
+    task automatic print_val;
+        input [63:0] w;
+        input integer depth;
+        reg [63:0] cur;
+        integer n;
+        begin
+            case (w[63:60])
+            `TAG_FIXNUM: $write("%0d", $signed(w[59:0]));
+            `TAG_NIL:    $write("nil");
+            `TAG_SYMBOL: $write("#s%0d", w[59:0]);
+            `TAG_CODE:   $write("#code%0d", w[59:0]);
+            `TAG_CONS: begin
+                if (depth > 40) $write("...");
+                else begin
+                    $write("(");
+                    cur = w; n = 0;
+                    while (cur[63:60] == `TAG_CONS && n < 1000) begin
+                        if (n > 0) $write(" ");
+                        print_val(dut.mem[cur[AW-1:0]], depth + 1);
+                        cur = dut.mem[cur[AW-1:0] | 1];
+                        n = n + 1;
+                    end
+                    if (cur[63:60] == `TAG_CONS) $write(" ...");
+                    else if (cur[63:60] != `TAG_NIL) begin
+                        $write(" . ");
+                        print_val(cur, depth + 1);
+                    end
+                    $write(")");
+                end
+            end
+            default: $write("#?");
+            endcase
+        end
+    endtask
+
     integer c1, a1, c2, a2;
     reg [63:0] r1, r2;
     reg timeout;
@@ -104,6 +141,9 @@ module tb;
                 r2 = dut.core.regs[2];
                 walk(r1, c1, a1);
                 walk(r2, c2, a2);
+                $write("VALUE ");
+                print_val(r1, 0);
+                $write("\n");
                 $display("RESULT halted=%0d trapped=%0d cause=%0d timeout=%0d r1_tag=%0d r1_val=%0d r2_tag=%0d r2_val=%0d gc=%0d copied=%0d cycles=%0d instrs=%0d gc_cycles=%0d r1_cells=%0d r1_adj=%0d r2_cells=%0d r2_adj=%0d inv_fail=%0d",
                     halted, trapped, cause, timeout,
                     r1[63:60], $signed(r1[59:0]), r2[63:60], $signed(r2[59:0]),

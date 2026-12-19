@@ -35,6 +35,7 @@
 `define OP_BTAG   6'h14
 `define OP_BNTAG  6'h15
 `define OP_GC     6'h16
+`define OP_LCODE  6'h17
 
 // Trap causes.
 `define CAUSE_NONE    4'd0

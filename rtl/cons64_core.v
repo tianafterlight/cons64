@@ -197,6 +197,13 @@ module cons64_core #(
                 redirect = 1'b1;
                 fin = 1'b1;
             end
+            // A code pointer to a fixed address, for passing functions around.
+            // The address comes from the program text, never from data.
+            `OP_LCODE: begin
+                rd_we = 1'b1;
+                rd_wdata = {`TAG_CODE, {(60-PCW){1'b0}}, imm18[PCW-1:0]};
+                fin = 1'b1;
+            end
             // Indirect jumps only go through CODE-tagged words.
             `OP_JR: begin
                 if (ta == `TAG_CODE) begin

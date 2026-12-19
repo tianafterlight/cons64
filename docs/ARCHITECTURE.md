@@ -60,6 +60,7 @@ Instructions are 32 bits. Code lives in a separate ROM of up to 16384 words.
 | 14 | `btag rd, tag, addr` | branch if rd has this tag |
 | 15 | `bntag rd, tag, addr` | branch if it does not |
 | 16 | `gc` | force a collection |
+| 17 | `lcode rd, addr` | rd = code-tagged pointer to addr |
 
 All jump and branch targets are absolute. Opcode 00 is illegal on purpose, so
 running into zeroed memory traps.
@@ -82,10 +83,11 @@ A trap stops the processor and records a cause.
 
 ## Why pointers cannot be forged
 
-Only `cons` produces a CONS-tagged word and only `jal` produces a CODE-tagged
-word. Arithmetic refuses anything that is not a fixnum, and no instruction
-changes a tag. A program therefore cannot manufacture a pointer to memory it
-was not given, or jump to an address it computed.
+Only `cons` produces a CONS-tagged word, and only `jal` and `lcode` produce a
+CODE-tagged word, in both cases from an address fixed in the program text.
+Arithmetic refuses anything that is not a fixnum, and no instruction changes a
+tag. A program therefore cannot manufacture a pointer to memory it was not
+given, or jump to an address it computed.
 
 ## Core timing
 
@@ -153,5 +155,11 @@ The tests were checked against deliberately broken versions of the design
 pointers twice; a core that skips a tag check, reads the wrong slot, or
 compares unsigned). Each broken version fails at least one test.
 
-Not yet covered: randomized programs, comparison against a reference model,
-and formal proof.
+Compiled Lisp is checked a second way. `tools/lispi.py` is a reference
+interpreter for the language, and `tools/fuzz.py` generates random programs
+and requires the simulated processor and the interpreter to print the same
+value, both with the default heap and with a 16-cell heap that forces
+collections in the middle of compiled code. See [LISP.md](LISP.md).
+
+Not yet covered: random testing at the instruction level (the fuzzer only
+produces what the compiler emits), and formal proof.
