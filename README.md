@@ -1,7 +1,20 @@
 # cons64
 
 A small Lisp processor in Verilog: 64-bit tagged words, cons-cell memory, and a
-garbage collector built into the hardware.
+garbage collector built into the hardware. It comes with a compiler for a small
+Lisp, so you can write programs like this and run them on the simulated chip:
+
+```lisp
+(defun insert (x l)
+  (cond ((null l) (list x))
+        ((<= x (car l)) (cons x l))
+        (t (cons (car l) (insert x (cdr l))))))
+
+(defun isort (l acc)
+  (if (null l) acc (isort (cdr l) (insert (car l) acc))))
+
+(isort '(31 4 15 9 26 5 3 58 9 7) nil)     ; => (3 4 5 7 9 9 15 26 31 58)
+```
 
 It is a new design in the tradition of the MIT CADR, SCHEME-79 and the Symbolics
 machines. It reuses none of their code. The goal is to keep what made those
@@ -11,8 +24,8 @@ machines elegant, and to fix the things that have aged badly.
 
 **Early, simulation only.** The design passes its test suite in Icarus Verilog
 and is clean under `verilator --lint-only -Wall`. It has not been synthesized or
-run on an FPGA, and there is no Lisp compiler yet: programs are written in
-assembly.
+run on an FPGA. The Lisp is a small subset with no closures, strings or
+division yet; [docs/LISP.md](docs/LISP.md) lists what is and is not there.
 
 ## What is different from the 1980s machines
 
@@ -37,13 +50,27 @@ brew install icarus-verilog
 make test
 ```
 
-This assembles each program in `tests/`, simulates it, and checks the result.
+This builds each program in `tests/`, simulates it, and checks the result.
 After every collection the testbench also verifies that every live pointer
 still points at a whole cell in the live heap.
 
-## What a program looks like
+To run one Lisp program and print its value:
 
-Recursive factorial. There is no separate stack: `push` and `pop` are list
+```bash
+python3 tools/run.py tests/lisp/sort.lisp
+```
+
+To compare compiled code against the reference interpreter on 500 random
+programs:
+
+```bash
+make fuzz
+```
+
+## What assembly looks like
+
+The compiler's output is ordinary assembly, and you can write it by hand.
+Recursive factorial follows. There is no separate stack: `push` and `pop` are list
 operations on the `sp` register, so the collector manages stack memory like
 everything else.
 
@@ -96,16 +123,21 @@ design does not have yet.
 | `rtl/cons64_gc.v` | Allocator and copying collector |
 | `rtl/cons64_top.v` | Core, collector, heap RAM and code ROM wired together |
 | `tb/tb.v` | Testbench and heap invariant checker |
+| `tools/lispc.py` | Lisp compiler |
+| `tools/lispi.py` | Reference interpreter, used to check the compiler |
 | `tools/asm.py` | Assembler |
-| `tools/run_tests.py` | Test runner |
-| `tests/` | Test programs with their expected results |
+| `tools/run.py` | Run one program |
+| `tools/run_tests.py`, `tools/fuzz.py` | Test runner and random-program fuzzer |
+| `tests/`, `tests/lisp/` | Assembly and Lisp test programs with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm |
+| `docs/LISP.md` | The Lisp dialect and how it is compiled |
 
 ## Roadmap
 
 1. Synthesize for a low-cost FPGA with the open-source Yosys toolchain and
    report real area and clock speed.
-2. A compiler from a small Lisp subset, so tests are written in Lisp.
+2. Grow the Lisp: closures, global variables, division, strings, and a
+   compiler written in Lisp instead of Python.
 3. Incremental collection with a hardware read barrier (Baker's algorithm), so
    the program keeps running during a collection.
 4. Add a cache in front of the heap to measure the effect of contiguous lists.

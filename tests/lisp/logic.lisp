@@ -1,0 +1,15 @@
+; and, or, not and the type predicates, as values and as conditions.
+; expect-value: (t nil 7 nil 3 nil yes nil t nil)
+(defun between (x lo hi)
+  (and (>= x lo) (<= x hi)))
+
+(list (between 5 1 10)
+      (between 11 1 10)
+      (or nil 7)
+      (or nil nil)
+      (and 1 2 3)
+      (and 1 nil 3)
+      (if (or (< 2 1) (consp '(1))) 'yes 'no)
+      (not 5)
+      (atom 5)
+      (numberp 'a))

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Assemble and simulate every program in tests/, and check its expectations.
+"""Build and simulate every program in tests/, and check its expectations.
 
-Each test declares what it expects in comments:
+Assembly programs are tests/*.s; Lisp programs are tests/lisp/*.lisp and go
+through tools/lispc.py first. Each test declares what it expects in comments:
 
-    ; param: AW=6             build the hardware with this parameter
-    ; expect: halt            ran to HALT without trapping
-    ; expect: trap oom        trapped with this cause (type|oom|illegal|jump)
-    ; expect: r1 fixnum 55    register r1 holds this fixnum
-    ; expect: gc >= 3         any RESULT field, compared with == >= <=
+    ; param: AW=6               build the hardware with this parameter
+    ; expect: halt              ran to HALT without trapping
+    ; expect: trap oom          trapped with this cause (type|oom|illegal|jump)
+    ; expect: r1 fixnum 55      register r1 holds this fixnum
+    ; expect: gc >= 3           any RESULT field, compared with == >= <=
+    ; expect-value: (1 2 3)     r1 printed as a Lisp value
 """
 import glob
 import os
@@ -18,20 +20,28 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import asm  # noqa: E402
+import asm    # noqa: E402
+import lispc  # noqa: E402
+import lispi  # noqa: E402
 
 CAUSES = {"type": 1, "oom": 2, "illegal": 3, "jump": 4}
+CAUSE_NAMES = {v: k for k, v in CAUSES.items()}
 RTL = sorted(glob.glob(os.path.join(ROOT, "rtl", "*.v")))
 
 
 def parse_header(text):
-    params, checks = {}, []
+    params, checks, value = {}, [], None
     for line in text.splitlines():
-        m = re.match(r"\s*;\s*param:\s*(\w+)\s*=\s*(\d+)", line)
+        m = re.match(r"\s*;+\s*param:\s*(\w+)\s*=\s*(\d+)", line)
         if m:
             params[m.group(1)] = int(m.group(2))
             continue
-        m = re.match(r"\s*;\s*expect:\s*(.+?)\s*$", line)
+        m = re.match(r"\s*;+\s*expect-value:\s*(.+?)\s*$", line)
+        if m:
+            value = m.group(1)
+            checks += [("halted", "==", 1), ("trapped", "==", 0)]
+            continue
+        m = re.match(r"\s*;+\s*expect:\s*(.+?)\s*$", line)
         if not m:
             continue
         e = m.group(1).split()
@@ -45,38 +55,62 @@ def parse_header(text):
             checks.append((e[0], e[1], int(e[2])))
         else:
             raise SystemExit("bad expectation: %s" % line)
-    return params, checks
+    return params, checks, value
 
 
 def build_sim(params):
+    os.makedirs(BUILD, exist_ok=True)
     key = "_".join("%s%d" % kv for kv in sorted(params.items())) or "default"
     out = os.path.join(BUILD, "tb_%s.vvp" % key)
-    if not os.path.exists(out):
+    srcs = [os.path.join(ROOT, "tb", "tb.v")] + RTL
+    if (not os.path.exists(out)
+            or any(os.path.getmtime(s) > os.path.getmtime(out) for s in srcs)):
         cmd = ["iverilog", "-g2012", "-I", os.path.join(ROOT, "rtl"), "-o", out]
         for k, v in sorted(params.items()):
             cmd += ["-P", "tb.%s=%d" % (k, v)]
-        cmd += [os.path.join(ROOT, "tb", "tb.v")] + RTL
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd + srcs, check=True)
     return out
 
 
-def run_one(path):
-    name = os.path.splitext(os.path.basename(path))[0]
+def simulate(path, params, name=None, max_cycles=None):
+    """Build and run one program. Returns (result fields, printed value)."""
+    os.makedirs(BUILD, exist_ok=True)
+    name = name or os.path.splitext(os.path.basename(path))[0]
     with open(path) as f:
         text = f.read()
-    params, checks = parse_header(text)
+    symbols = {}
+    if path.endswith(".lisp"):
+        text, symbols = lispc.compile_text(text, os.path.relpath(path, ROOT))
+        with open(os.path.join(BUILD, name + ".s"), "w") as f:
+            f.write(text)
     hexfile = os.path.join(BUILD, name + ".hex")
     with open(hexfile, "w") as f:
         for w in asm.assemble(text):
             f.write("%08x\n" % w)
-    sim = build_sim(params)
-    out = subprocess.run(["vvp", "-n", sim, "+hex=" + hexfile],
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    cmd = ["vvp", "-n", build_sim(params), "+hex=" + hexfile]
+    if max_cycles:
+        cmd.append("+max=%d" % max_cycles)
+    out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          universal_newlines=True).stdout
     m = re.search(r"^RESULT (.*)$", out, re.M)
     if not m:
-        return name, False, ["no RESULT line:\n" + out], {}
+        raise RuntimeError("simulation produced no RESULT line:\n" + out)
     res = {k: int(v) for k, v in (kv.split("=") for kv in m.group(1).split())}
+    names = {v: k for k, v in symbols.items()}
+    value = re.search(r"^VALUE (.*)$", out, re.M).group(1)
+    value = re.sub(r"#s(\d+)", lambda g: names.get(int(g.group(1)), g.group(0)), value)
+    return res, value
+
+
+def run_one(path):
+    rel = os.path.relpath(path, os.path.join(ROOT, "tests"))
+    shown = os.path.splitext(rel)[0]
+    with open(path) as f:
+        params, checks, want_value = parse_header(f.read())
+    try:
+        res, value = simulate(path, params, shown.replace(os.sep, "_"))
+    except (RuntimeError, asm.AsmError, lispc.CompileError) as e:
+        return shown, False, [str(e)], {}
     problems = []
     if res["timeout"]:
         problems.append("timed out")
@@ -89,19 +123,26 @@ def run_one(path):
         ok = {"==": got == want, ">=": got >= want, "<=": got <= want}[op]
         if not ok:
             problems.append("%s: wanted %s %d, got %d" % (key, op, want, got))
-    return name, not problems, problems, res
+    if want_value is not None and value != want_value:
+        problems.append("value: wanted %s, got %s" % (want_value, value))
+    if path.endswith(".lisp") and res["halted"]:
+        # Independent check: the reference interpreter must agree.
+        with open(path) as f:
+            ref = lispi.evaluate(f.read())
+        if ref != value:
+            problems.append("interpreter disagrees: it says %s, hardware says %s"
+                            % (ref, value))
+    return shown, not problems, problems, res
 
 
 def main():
-    os.makedirs(BUILD, exist_ok=True)
-    for old in glob.glob(os.path.join(BUILD, "*.vvp")):
-        os.remove(old)
     tests = sorted(glob.glob(os.path.join(ROOT, "tests", "*.s")))
+    tests += sorted(glob.glob(os.path.join(ROOT, "tests", "lisp", "*.lisp")))
     failed = 0
-    print("%-18s %-5s %8s %8s %5s %9s" % ("test", "", "cycles", "instrs", "gcs", "gc cycles"))
+    print("%-20s %-5s %8s %8s %5s %9s" % ("test", "", "cycles", "instrs", "gcs", "gc cycles"))
     for path in tests:
         name, ok, problems, res = run_one(path)
-        print("%-18s %-5s %8s %8s %5s %9s" % (
+        print("%-20s %-5s %8s %8s %5s %9s" % (
             name, "PASS" if ok else "FAIL", res.get("cycles", "-"),
             res.get("instrs", "-"), res.get("gc", "-"), res.get("gc_cycles", "-")))
         for p in problems:
