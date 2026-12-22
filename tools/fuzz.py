@@ -3,9 +3,11 @@
 
 Generates random, well-typed Lisp programs and checks that the compiled
 program, run on the simulated processor, prints the same value as the
-reference interpreter (tools/lispi.py). Each program is run twice: with the
-default heap, and with a small heap so that collections happen in the middle
-of compiled code. In the small heap, running out of memory is accepted.
+reference interpreter (tools/lispi.py). Each program is run three times:
+with the default heap, with a small heap so that collections happen in the
+middle of compiled code, and with the small heap behind one of the cache
+configurations from run_tests.py. In the small heap, running out of memory
+is accepted, but the cached run has to end the same way as the uncached one.
 
 Usage: fuzz.py [count=200] [seed=1]
 """
@@ -318,13 +320,14 @@ def main():
             f.write(text)
         ran += 1
         problems = []
-        res, value = run_tests.simulate(path, {}, "fuzz", MAX_CYCLES)
+        res, value = run_tests.simulate(path, {"CACHE": 0}, "fuzz", MAX_CYCLES)
         got = outcome(res, value)
         if got == "timeout":
             timeouts += 1
         elif got != want:
             problems.append("default heap: wanted %s, got %s" % (want, got))
-        res, value = run_tests.simulate(path, {"AW": SMALL_AW}, "fuzz", MAX_CYCLES)
+        res, value = run_tests.simulate(path, {"AW": SMALL_AW, "CACHE": 0},
+                                        "fuzz", MAX_CYCLES)
         got = outcome(res, value)
         collected += res["gc"] > 0
         if got == "timeout":
@@ -333,6 +336,19 @@ def main():
             small_oom += 1
         elif got != want:
             problems.append("small heap: wanted %s, got %s" % (want, got))
+        label, cfg = run_tests.CACHE_CONFIGS[n % len(run_tests.CACHE_CONFIGS)]
+        res2, value2 = run_tests.simulate(path, dict(cfg, AW=SMALL_AW), "fuzz",
+                                          40 * MAX_CYCLES)
+        got2 = outcome(res2, value2)
+        if got2 == "timeout":
+            timeouts += 1
+        elif got != "timeout":
+            same = all(res2[k] == res[k] for k in run_tests.SAME_KEYS)
+            if got2 != got or not same:
+                problems.append("small heap with caches (%s): got %s, but %s "
+                                "without caches%s"
+                                % (label, got2, got,
+                                   "" if same else "; counters differ"))
         if problems:
             failed += 1
             keep = os.path.join(run_tests.BUILD, "fuzz_fail_%d_%d.lisp" % (seed, n))

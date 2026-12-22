@@ -1,7 +1,8 @@
 # cons64
 
-A small Lisp processor in Verilog: 64-bit tagged words, cons-cell memory, and a
-garbage collector built into the hardware. It comes with a compiler for a small
+A small Lisp processor in Verilog: 64-bit tagged words, cons-cell memory, a
+garbage collector built into the hardware, and a three-level cache with a
+stride predictor in front of the heap. It comes with a compiler for a small
 Lisp, so you can write programs like this and run them on the simulated chip:
 
 ```lisp
@@ -24,14 +25,15 @@ machines elegant, and to fix the things that have aged badly.
 
 **Early, simulation only.** The design passes its test suite in Icarus Verilog
 and is clean under `verilator --lint-only -Wall`. It has not been synthesized or
-run on an FPGA. The Lisp is a small subset with no closures, strings or
+run on an FPGA. The cache latencies are model parameters, not measurements of
+real memory. The Lisp is a small subset with no closures, strings or
 division yet; [docs/LISP.md](docs/LISP.md) lists what is and is not there.
 
 ## What is different from the 1980s machines
 
 | Weakness of the originals | cons64 today | State |
 |---|---|---|
-| Lists scattered through memory, so walking one is a chain of cache misses | The collector copies each list's cells to consecutive addresses (cdr-chasing) | Done |
+| Lists scattered through memory, so walking one is a chain of cache misses | The collector copies each list's cells to consecutive addresses (cdr-chasing). L1, L2 and L3 caches sit in front of the heap, and a stride predictor fetches the next cells of a list before the program reaches them | Done, in simulation |
 | Odd 36- and 40-bit words to make room for tags | 4 tag bits inside an ordinary 64-bit word, 60-bit payload | Done |
 | Microcoded stack machine | Register machine with overlapping fetch and execute; tag checks run in execute | Done |
 | One address space, no protection | Pointers cannot be forged: only `CONS` makes one, arithmetic on a pointer traps, indirect jumps need a code-tagged word | Partly: memory safety, no isolation between programs yet |
@@ -52,7 +54,9 @@ make test
 
 This builds each program in `tests/`, simulates it, and checks the result.
 After every collection the testbench also verifies that every live pointer
-still points at a whole cell in the live heap.
+still points at a whole cell in the live heap. Each program runs once with an
+ideal one-cycle heap and again behind four different cache configurations,
+and the caches are only allowed to change how many cycles it takes.
 
 To run one Lisp program and print its value:
 
@@ -65,6 +69,20 @@ programs:
 
 ```bash
 make fuzz
+```
+
+To measure what the caches and the stride predictor do to a list walk:
+
+```bash
+python3 tools/bench_cache.py
+```
+
+Hardware parameters go after the program name. `CACHE=0` swaps the caches for
+an ideal heap that answers every request in one cycle, and `PREFETCH=0` turns
+the stride predictor off:
+
+```bash
+python3 tools/run.py tests/lisp/sort.lisp CACHE=0
 ```
 
 ## What assembly looks like
@@ -111,9 +129,28 @@ one per clock. A taken branch or jump adds one cycle to refill the pipeline.
 `CAR` and `CDR` reads from the heap and `CONS` take two execute cycles when
 collection is unnecessary.
 
+Those counts assume the data is in L1. `tools/bench_cache.py` measures what
+happens when it is not. It builds four 500-cell lists whose cells are mixed
+together in memory, then walks one of them ten times. The table gives clock
+cycles per cell visited, with a 16,384-word heap and the default caches
+(L1 64 words, L2 256, L3 1,024; a miss that goes all the way to memory costs
+44 cycles).
+
+| Memory layout of the list | Ideal one-cycle heap | Caches | Caches and stride predictor |
+|---|---|---|---|
+| As built, cells scattered | 8.0 | 52.4 | 52.4 |
+| Collected breadth-first (`LINEARIZE=0`), lists alternate cell by cell | 8.0 | 52.9 | 45.6 |
+| Collected with cdr-chasing (default), cells consecutive | 8.0 | 11.8 | 8.4 |
+
+A scattered list misses on almost every cell and the predictor cannot help,
+because the step from one cell to the next keeps changing. Once the collector
+has put the cells in order, four cells share a cache line, and the predictor
+turns 1,250 L1 misses into 44.
+
 These are cycle counts from simulation. Nothing here has been timed on real
-hardware, and the benefit of contiguous lists depends on a cache that this
-design does not have yet.
+hardware. The cache sizes are deliberately small so that a small test heap
+overflows them, and the latencies are parameters chosen to resemble the
+ratios between real cache levels.
 
 ## Layout
 
@@ -121,15 +158,19 @@ design does not have yet.
 |---|---|
 | `rtl/cons64_core.v` | Two-stage processor pipeline, register file and tag checks |
 | `rtl/cons64_gc.v` | Allocator and copying collector |
-| `rtl/cons64_top.v` | Core, collector, heap RAM and code ROM wired together |
+| `rtl/cons64_memsys.v` | Heap RAM, with L1, L2 and L3 in front of it when `CACHE=1` |
+| `rtl/cons64_cache.v` | One cache level: set-associative, write-back |
+| `rtl/cons64_stride.v` | Stride predictor that tells L1 what to fetch next |
+| `rtl/cons64_top.v` | Core, collector, heap memory system and code ROM wired together |
 | `tb/tb.v` | Testbench and heap invariant checker |
 | `tools/lispc.py` | Lisp compiler |
 | `tools/lispi.py` | Reference interpreter, used to check the compiler |
 | `tools/asm.py` | Assembler |
 | `tools/run.py` | Run one program |
 | `tools/run_tests.py`, `tools/fuzz.py` | Test runner and random-program fuzzer |
+| `tools/bench_cache.py` | List-walk measurement across memory layouts and cache settings |
 | `tests/`, `tests/lisp/` | Assembly and Lisp test programs with their expected results |
-| `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm |
+| `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches |
 | `docs/LISP.md` | The Lisp dialect and how it is compiled |
 
 ## Roadmap
@@ -140,7 +181,8 @@ design does not have yet.
    compiler written in Lisp instead of Python.
 3. Incremental collection with a hardware read barrier (Baker's algorithm), so
    the program keeps running during a collection.
-4. Add a cache in front of the heap to measure the effect of contiguous lists.
+4. Allocate without fetching: `CONS` into a fresh cache line currently reads
+   the old contents of that line from memory first, only to overwrite them.
 5. Vectors, strings and wider integers; arithmetic overflow currently wraps.
 6. Isolation between programs, building on the unforgeable pointers.
 

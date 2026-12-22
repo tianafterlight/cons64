@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Compile (if Lisp), assemble and simulate one program, and print its result.
 
-Usage: run.py program.lisp|program.s [AW=12] [LINEARIZE=1]
+Usage: run.py program.lisp|program.s [PARAM=value ...]
+
+Parameters are those of rtl/cons64_top.v, for example AW=12, LINEARIZE=1,
+CACHE=0 for the ideal one-cycle heap, or PREFETCH=0 for no stride predictor.
 """
 import sys
 
@@ -28,6 +31,11 @@ def main():
         print(value)
     print("; %d instructions, %d cycles, %d collections (%d cycles collecting)"
           % (res["instrs"], res["cycles"], res["gc"], res["gc_cycles"]), file=sys.stderr)
+    if res["l1_acc"]:
+        print("; L1 missed %d of %d heap accesses, L2 %d, L3 %d; "
+              "%d of %d prefetched lines were used"
+              % (res["l1_miss"], res["l1_acc"], res["l2_miss"], res["l3_miss"],
+                 res["pf_used"], res["pf"]), file=sys.stderr)
     sys.exit(0 if res["halted"] else 1)
 
 

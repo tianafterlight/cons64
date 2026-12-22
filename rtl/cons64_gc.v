@@ -27,8 +27,10 @@ module cons64_gc #(
     output wire [AW-1:0] alloc_ptr,
     output wire          alloc_full,
     input  wire          alloc_bump,
-    // heap RAM, single port, synchronous read
+    // heap memory, one port; see the core for the stall rule
+    input  wire          stall,
     output reg  [AW-1:0] mem_addr,
+    output reg           mem_re,
     output reg           mem_we,
     output reg  [63:0]   mem_wdata,
     input  wire [63:0]   mem_rdata,
@@ -86,13 +88,19 @@ module cons64_gc #(
 
     always @* begin
         mem_addr   = {AW{1'b0}};
+        mem_re     = 1'b0;
         mem_we     = 1'b0;
         mem_wdata  = 64'd0;
         root_we    = 1'b0;
         root_wdata = 64'd0;
         case (state)
-        G_FWD:   mem_addr = cur_addr;            // read old car
-        G_FWD2:  mem_addr = cur_addr | A_ONE;     // read old cdr
+        // read the old car, if this word points into the space being vacated
+        G_FWD:   begin mem_re = cur_in_from; mem_addr = cur_addr; end
+        // read the old cdr, unless the car just read says the cell has moved
+        G_FWD2:  begin
+            mem_re   = (mem_rdata[63:60] != `TAG_FWD);
+            mem_addr = cur_addr | A_ONE;
+        end
         G_COPY1: begin mem_we = 1'b1; mem_addr = free_addr;        mem_wdata = car_v; end
         G_COPY2: begin mem_we = 1'b1; mem_addr = free_addr | A_ONE; mem_wdata = cdr_v; end
         G_COPY3: begin                            // leave a forwarding word behind
@@ -106,7 +114,7 @@ module cons64_gc #(
                 mem_we = 1'b1; mem_addr = dest_addr; mem_wdata = res;
             end
         end
-        G_SCAN:  mem_addr = scan_addr;
+        G_SCAN:  begin mem_re = (scan_off != free_off); mem_addr = scan_addr; end
         default: ;
         endcase
     end
@@ -129,7 +137,7 @@ module cons64_gc #(
             new_addr     <= {AW{1'b0}};
             gc_count     <= 32'd0;
             cells_copied <= 32'd0;
-        end else begin
+        end else if (!stall) begin
             case (state)
             G_IDLE: begin
                 if (start) begin
