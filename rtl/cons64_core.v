@@ -5,11 +5,23 @@
 // no instruction can turn an integer into a pointer, so heap pointers are
 // unforgeable. The synchronous ROM output is the register between the
 // fetch stage and the execute stage, which also commits results.
+//
+// There are two worlds, each with its own sixteen registers. Reset starts in
+// the secure world, which can do everything. ERET enters the normal world.
+// The normal world comes back through SVC, a timer interrupt, or a fault,
+// always at the fixed address VECTOR, with the reason in the CAUSE special
+// register and the place to resume in EPC. A fault in the secure world
+// stops the machine, as every fault did before there were two worlds.
 `include "cons64_defs.vh"
 
 module cons64_core #(
     parameter AW  = 12,   // heap address width (words)
-    parameter PCW = 14    // code address width, must be <= 14
+    parameter PCW = 14,   // code address width, must be <= 14
+    parameter VECTOR    = 1,  // where the normal world enters the secure world
+    // For testing the two protection checks separately. Bit 0: the core
+    // refuses to dereference a secure pointer in the normal world. Bit 1 is
+    // the same rule enforced again at the memory; see cons64_top.v.
+    parameter SEC_CHECK = 3
 ) (
     input  wire           clk,
     input  wire           rst,
@@ -25,15 +37,22 @@ module cons64_core #(
     output reg            mem_we,
     output reg  [63:0]    mem_wdata,
     input  wire [63:0]    mem_rdata,
+    output reg            mem_alloc,  // this write creates a cell
+    output reg            mem_sec,    // ... and the cell is secure
+    input  wire           mem_fault,  // the memory refused this request
     // allocator (owned by the collector)
     input  wire [AW-1:0]  alloc_ptr,
     input  wire           alloc_full,
+    input  wire           alloc_low,  // fewer than `reserve` words are free
+    input  wire [AW-1:0]  ulive,      // cells the normal world held at the last collection
+    output wire [AW-1:0]  reserve,
     output reg            alloc_bump,
     // collector control
     output reg            gc_start,
     input  wire           gc_done,
-    // collector access to the registers, which are the GC roots
-    input  wire [3:0]     root_idx,
+    // collector access to the GC roots: both worlds' registers (0..31)
+    // and the KSTATE special register (32)
+    input  wire [5:0]     root_idx,
     output wire [63:0]    root_rdata,
     input  wire           root_we,
     input  wire [63:0]    root_wdata,
@@ -42,7 +61,11 @@ module cons64_core #(
     output wire           trapped,
     output reg  [3:0]     cause,
     output wire           retire,
-    output wire [PCW-1:0] cur_pc     // address of the instruction in execute
+    output wire [PCW-1:0] cur_pc,    // address of the instruction in execute
+    output wire           world_ns,  // 1 while in the normal world
+    // console
+    output wire           out_valid,
+    output wire [63:0]    out_data
 );
     localparam S_FETCH  = 3'd0,
                S_EXEC   = 3'd1,
@@ -59,8 +82,18 @@ module cons64_core #(
     reg [PCW-1:0] pc;
     reg           gc_explicit, gc_explicit_n;
 
-    // Register file. r0 is never written and always reads NIL.
-    reg [63:0] regs [0:15];
+    // Register file: 0..15 belong to the secure world, 16..31 to the normal
+    // world. r0 of each is never written and always reads NIL.
+    reg [63:0] regs [0:31];
+
+    reg           ns;         // 0 = secure world, 1 = normal world
+    reg [PCW-1:0] epc;
+    reg [3:0]     ecause;
+    reg [63:0]    kstate;
+    reg [31:0]    timer;
+    reg           tpend;      // the timer ran out; interrupt before the next instruction
+    reg [PCW:0]   seclimit;
+    reg [AW-1:0]  reserve_r;
 
     wire [5:0]  op    = rom_q[31:26];
     wire [3:0]  rd    = rom_q[25:22];
@@ -69,9 +102,11 @@ module cons64_core #(
     wire [17:0] imm18 = rom_q[17:0];
     wire [13:0] imm14 = rom_q[13:0];
 
-    wire [63:0] vd = regs[rd];
-    wire [63:0] va = regs[ra];
-    wire [63:0] vb = regs[rb];
+    // GETU reads its source from the normal world's registers.
+    wire        a_bank = (op == `OP_GETU) ? 1'b1 : ns;
+    wire [63:0] vd = regs[{ns, rd}];
+    wire [63:0] va = regs[{a_bank, ra}];
+    wire [63:0] vb = regs[{ns, rb}];
 
     wire [3:0]  td = vd[63:60];
     wire [3:0]  ta = va[63:60];
@@ -85,6 +120,19 @@ module cons64_core #(
 
     wire [PCW-1:0] pc_plus1 = pc + 1'b1;
 
+    wire in_sec  = ({1'b0, pc} < seclimit);   // this instruction is secure code
+    wire priv_op = (op == `OP_HALT) || (op == `OP_SCONS) || (op == `OP_ERET) ||
+                   (op == `OP_MFS)  || (op == `OP_MTS)   || (op == `OP_GETU) ||
+                   (op == `OP_SETU) || (op == `OP_OUT);
+    wire is_scons = (op == `OP_SCONS);
+    // May this world dereference a secure pointer?
+    wire sec_ok   = !ns || ((SEC_CHECK & 1) == 0);
+    // The normal world runs out of heap while `reserve` words are still free,
+    // so the kernel always has room to deal with it.
+    wire full_now = alloc_full || (ns && alloc_low);
+    wire a_cell = (ta == `TAG_CONS) || ((ta == `TAG_SCONS) && sec_ok);
+    wire d_cell = (td == `TAG_CONS) || ((td == `TAG_SCONS) && sec_ok);
+
     reg            rd_we;
     reg [63:0]     rd_wdata;
     reg [PCW-1:0]  pc_next;
@@ -92,6 +140,12 @@ module cons64_core #(
     reg            fin;        // instruction completes this cycle
     reg            trap;
     reg [3:0]      trap_cause;
+    reg            rd_user;    // the register write goes to the normal world
+    reg            kenter;     // enter the secure world at VECTOR
+    reg [3:0]      kcause;
+    reg [PCW-1:0]  kepc;
+    reg            do_eret, do_out;
+    reg            sp_we;      // write special register `rd` with va
 
     // Fetch the successor as the current instruction commits. Otherwise,
     // reread the current PC to hold rom_q through heap and collector stalls.
@@ -114,13 +168,76 @@ module cons64_core #(
         fin           = 1'b0;
         trap          = 1'b0;
         trap_cause    = `CAUSE_NONE;
+        mem_alloc     = 1'b0;
+        mem_sec       = 1'b0;
+        rd_user       = 1'b0;
+        kenter        = 1'b0;
+        kcause        = `CAUSE_NONE;
+        kepc          = pc;
+        do_eret       = 1'b0;
+        do_out        = 1'b0;
+        sp_we         = 1'b0;
 
         case (state)
         S_FETCH: nstate = S_EXEC;
 
         S_EXEC: begin
+            if (ns && tpend) begin
+                // Timer interrupt, taken between instructions.
+                kenter = 1'b1; kcause = `CAUSE_TIMER;
+            end else if (ns == in_sec) begin
+                // Neither world may execute the other's code.
+                trap = 1'b1; trap_cause = `CAUSE_PROT;
+            end else if (ns && priv_op) begin
+                trap = 1'b1; trap_cause = `CAUSE_PRIV;
+            end else
             case (op)
             `OP_HALT: nstate = S_HALT;
+
+            `OP_SVC: begin
+                if (ns) begin
+                    kenter = 1'b1; kcause = `CAUSE_SVC; kepc = pc_plus1;
+                end else begin trap = 1'b1; trap_cause = `CAUSE_ILLEGAL; end
+            end
+            `OP_ERET: begin
+                do_eret = 1'b1; pc_next = epc; redirect = 1'b1; fin = 1'b1;
+            end
+            `OP_MFS: begin
+                rd_we = 1'b1; fin = 1'b1;
+                case (ra)
+                `SP_EPC:      rd_wdata = {`TAG_CODE, {(60-PCW){1'b0}}, epc};
+                `SP_CAUSE:    rd_wdata = {`TAG_FIXNUM, 56'd0, ecause};
+                `SP_KSTATE:   rd_wdata = kstate;
+                `SP_TIMER:    rd_wdata = {`TAG_FIXNUM, 28'd0, timer};
+                `SP_SECLIMIT: rd_wdata = {`TAG_FIXNUM, {(59-PCW){1'b0}}, seclimit};
+                `SP_RESERVE:  rd_wdata = {`TAG_FIXNUM, {(60-AW){1'b0}}, reserve_r};
+                `SP_ULIVE:    rd_wdata = {`TAG_FIXNUM, {(60-AW){1'b0}}, ulive};
+                default: begin
+                    rd_we = 1'b0; fin = 1'b0;
+                    trap = 1'b1; trap_cause = `CAUSE_ILLEGAL;
+                end
+                endcase
+            end
+            `OP_MTS: begin
+                if (rd == `SP_KSTATE ||
+                    (rd == `SP_EPC && ta == `TAG_CODE) ||
+                    ((rd == `SP_TIMER || rd == `SP_SECLIMIT || rd == `SP_RESERVE)
+                     && ta == `TAG_FIXNUM)) begin
+                    sp_we = 1'b1; fin = 1'b1;
+                end else if (rd == `SP_EPC || rd == `SP_TIMER ||
+                             rd == `SP_SECLIMIT || rd == `SP_RESERVE) begin
+                    trap = 1'b1; trap_cause = `CAUSE_TYPE;
+                end else begin trap = 1'b1; trap_cause = `CAUSE_ILLEGAL; end
+            end
+            `OP_GETU: begin
+                rd_we = 1'b1; rd_wdata = va; fin = 1'b1;
+            end
+            `OP_SETU: begin
+                rd_we = 1'b1; rd_user = 1'b1; rd_wdata = va; fin = 1'b1;
+            end
+            `OP_OUT: begin
+                do_out = 1'b1; fin = 1'b1;
+            end
 
             `OP_LI: begin
                 rd_we = 1'b1;
@@ -162,35 +279,43 @@ module cons64_core #(
                 end else begin trap = 1'b1; trap_cause = `CAUSE_TYPE; end
             end
 
-            // CONS is the only way to create a heap pointer.
-            `OP_CONS: begin
-                if (alloc_full) begin
+            // CONS and SCONS are the only ways to create a heap pointer.
+            `OP_CONS, `OP_SCONS: begin
+                if (full_now) begin
                     gc_start = 1'b1;
                     gc_explicit_n = 1'b0;
                     nstate = S_GCWAIT;
                 end else begin
                     mem_we = 1'b1; mem_addr = alloc_ptr; mem_wdata = va;
+                    mem_alloc = 1'b1; mem_sec = is_scons;
                     nstate = S_CONS2;
                 end
             end
 
             // CAR/CDR of NIL is NIL, as in Lisp. Any other non-cons traps.
+            // A secure cell opens only in the secure world.
             `OP_CAR, `OP_CDR: begin
                 if (ta == `TAG_NIL) begin
                     rd_we = 1'b1; rd_wdata = `WORD_NIL; fin = 1'b1;
-                end else if (ta == `TAG_CONS) begin
+                end else if (a_cell) begin
                     mem_re = 1'b1;
                     mem_addr = (op == `OP_CDR) ? (pa[AW-1:0] | A_ONE) : pa[AW-1:0];
-                    nstate = S_LOAD;
+                    if (mem_fault) begin trap = 1'b1; trap_cause = `CAUSE_PROT; end
+                    else nstate = S_LOAD;
+                end else if (ta == `TAG_SCONS) begin
+                    trap = 1'b1; trap_cause = `CAUSE_PROT;
                 end else begin trap = 1'b1; trap_cause = `CAUSE_TYPE; end
             end
 
             `OP_SETCAR, `OP_SETCDR: begin
-                if (td == `TAG_CONS) begin
+                if (d_cell) begin
                     mem_we = 1'b1;
                     mem_addr = (op == `OP_SETCDR) ? (pd[AW-1:0] | A_ONE) : pd[AW-1:0];
                     mem_wdata = va;
-                    fin = 1'b1;
+                    if (mem_fault) begin trap = 1'b1; trap_cause = `CAUSE_PROT; end
+                    else fin = 1'b1;
+                end else if (td == `TAG_SCONS) begin
+                    trap = 1'b1; trap_cause = `CAUSE_PROT;
                 end else begin trap = 1'b1; trap_cause = `CAUSE_TYPE; end
             end
 
@@ -260,8 +385,9 @@ module cons64_core #(
 
         S_CONS2: begin
             mem_we = 1'b1; mem_addr = alloc_ptr | A_ONE; mem_wdata = vb;
+            mem_alloc = 1'b1; mem_sec = is_scons;
             rd_we = 1'b1;
-            rd_wdata = {`TAG_CONS, {(60-AW){1'b0}}, alloc_ptr};
+            rd_wdata = {is_scons ? `TAG_SCONS : `TAG_CONS, {(60-AW){1'b0}}, alloc_ptr};
             alloc_bump = 1'b1;
             fin = 1'b1;
         end
@@ -276,7 +402,7 @@ module cons64_core #(
         // After an allocation-triggered collection, retry the CONS, or trap
         // if the live data really does fill the heap.
         S_GCCHK: begin
-            if (alloc_full) begin trap = 1'b1; trap_cause = `CAUSE_OOM; end
+            if (full_now) begin trap = 1'b1; trap_cause = `CAUSE_OOM; end
             else nstate = S_EXEC;
         end
 
@@ -286,7 +412,13 @@ module cons64_core #(
         endcase
 
         if (fin)  nstate = redirect ? S_FETCH : S_EXEC;
-        if (trap) nstate = S_TRAP;
+        // A fault in the normal world is the kernel's to handle. A fault in
+        // the secure world stops the machine.
+        if (trap) begin
+            if (ns) begin kenter = 1'b1; kcause = trap_cause; end
+            else nstate = S_TRAP;
+        end
+        if (kenter) nstate = S_FETCH;
     end
 
     integer i;
@@ -296,23 +428,65 @@ module cons64_core #(
             pc          <= {PCW{1'b0}};
             cause       <= `CAUSE_NONE;
             gc_explicit <= 1'b0;
-            for (i = 0; i < 16; i = i + 1) regs[i] <= `WORD_NIL;
+            ns          <= 1'b0;
+            epc         <= {PCW{1'b0}};
+            ecause      <= `CAUSE_NONE;
+            kstate      <= `WORD_NIL;
+            timer       <= 32'd0;
+            tpend       <= 1'b0;
+            seclimit    <= {1'b1, {PCW{1'b0}}};   // everything is secure code
+            reserve_r   <= {AW{1'b0}};
+            for (i = 0; i < 32; i = i + 1) regs[i] <= `WORD_NIL;
         end else if (!stall) begin
             state       <= nstate;
             gc_explicit <= gc_explicit_n;
-            if (fin)   pc <= pc_next;
-            if (trap)  cause <= trap_cause;
+            if (kenter) begin
+                ns     <= 1'b0;
+                ecause <= kcause;
+                epc    <= kepc;
+                pc     <= VECTOR;
+                if (kcause == `CAUSE_TIMER) tpend <= 1'b0;
+            end else if (fin) begin
+                pc <= pc_next;
+            end
+            if (trap && !ns) cause <= trap_cause;
+            if (do_eret) ns <= 1'b1;
+
+            // The timer counts instructions the normal world completes, not
+            // clock cycles, so cache misses and collections do not change
+            // where a program is interrupted.
+            if (fin && ns && timer != 32'd0) begin
+                timer <= timer - 1'b1;
+                if (timer == 32'd1) tpend <= 1'b1;
+            end
+
+            if (sp_we) begin
+                case (rd)
+                `SP_EPC:      epc       <= pa[PCW-1:0];
+                `SP_KSTATE:   kstate    <= va;
+                `SP_TIMER:    begin timer <= pa[31:0]; tpend <= 1'b0; end
+                `SP_SECLIMIT: seclimit  <= pa[PCW:0];
+                `SP_RESERVE:  reserve_r <= pa[AW-1:0];
+                default: ;
+                endcase
+            end
+
             if (root_we) begin
-                if (root_idx != 4'd0) regs[root_idx] <= root_wdata;
+                if (root_idx[5]) kstate <= root_wdata;
+                else if (root_idx[3:0] != 4'd0) regs[root_idx[4:0]] <= root_wdata;
             end else if (rd_we && rd != 4'd0) begin
-                regs[rd] <= rd_wdata;
+                regs[{rd_user | ns, rd}] <= rd_wdata;
             end
         end
     end
 
-    assign root_rdata = regs[root_idx];
+    assign root_rdata = root_idx[5] ? kstate : regs[root_idx[4:0]];
     assign halted     = (state == S_HALT);
     assign trapped    = (state == S_TRAP);
     assign retire     = fin && !stall;
     assign cur_pc     = pc;
+    assign world_ns   = ns;
+    assign reserve    = reserve_r;
+    assign out_valid  = do_out && !stall;
+    assign out_data   = va;
 endmodule

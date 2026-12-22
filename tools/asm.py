@@ -6,7 +6,11 @@ Usage: asm.py program.s program.hex
 import re
 import sys
 
-TAGS = {"fixnum": 0, "cons": 1, "nil": 2, "symbol": 3, "sym": 3, "code": 4}
+TAGS = {"fixnum": 0, "cons": 1, "nil": 2, "symbol": 3, "sym": 3, "code": 4,
+        "scons": 5}
+# Special registers, read with mfs and written with mts (secure world only).
+SPECIALS = {"epc": 0, "cause": 1, "kstate": 2, "timer": 3, "seclimit": 4,
+            "reserve": 5, "ulive": 6}
 REG_ALIASES = {"zero": 0, "nil": 0, "lr": 14, "sp": 15}
 
 # mnemonic -> (opcode, operand format)
@@ -34,12 +38,22 @@ OPS = {
     "bntag":  (0x15, "rd,tag,addr14"),
     "gc":     (0x16, ""),
     "lcode":  (0x17, "rd,addr18"),
+    # Secure world only, except svc, which is how the normal world enters it.
+    "scons":  (0x18, "rd,ra,rb"),
+    "svc":    (0x19, ""),
+    "eret":   (0x1A, ""),
+    "mfs":    (0x1B, "rd,spec_a"),
+    "mts":    (0x1C, "spec_d,ra"),
+    "getu":   (0x1D, "rd,ra"),       # rd = normal-world register ra
+    "setu":   (0x1E, "rd,ra"),       # normal-world register rd = ra
+    "out":    (0x1F, "ra"),
 }
 
 # The stack is an ordinary list held in sp, so push and pop are just list
 # operations and the collector manages stack memory like everything else.
 PSEUDO = {
     "push": lambda a: [("cons", ["sp", a[0], "sp"])],
+    "spush": lambda a: [("scons", ["sp", a[0], "sp"])],   # the kernel's stack
     "pop":  lambda a: [("car", [a[0], "sp"]), ("cdr", ["sp", "sp"])],
     "call": lambda a: [("jal", ["lr", a[0]])],
     "ret":  lambda a: [("jr", ["lr"])],
@@ -128,6 +142,10 @@ def assemble(text):
                     word |= parse_reg(arg) << 18
                 elif field == "rb":
                     word |= parse_reg(arg) << 14
+                elif field in ("spec_a", "spec_d"):
+                    if arg.lower() not in SPECIALS:
+                        raise AsmError("unknown special register '%s'" % arg)
+                    word |= SPECIALS[arg.lower()] << (18 if field == "spec_a" else 22)
                 elif field == "tag":
                     if arg.lower() not in TAGS:
                         raise AsmError("unknown tag '%s'" % arg)

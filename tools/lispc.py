@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """lispc: compile a small Lisp to cons64 assembly.
 
-Usage: lispc.py program.lisp program.s
+Usage: lispc.py [--kernel|--user] program.lisp program.s
 
 The language is described in docs/LISP.md. In brief: integers, symbols and
 lists; defun; if, cond, when, unless, and, or; let, let*, setq; while,
@@ -14,6 +14,14 @@ which a function saves on entry and restores on exit. The stack is a list in
 sp, so a saved register costs one cons cell. Calls in tail position become
 jumps, and a function that calls itself in tail position becomes a loop that
 allocates nothing.
+
+There are three modes. The default compiles a whole program for the bare
+machine. --kernel compiles code for the secure world: every cell it makes,
+its stack included, is a secure cell, and it can use the secure world's
+instructions. --user compiles a program for the normal world under the
+operating system: it can ask the kernel for things with (syscall n a b) and
+ends by handing its value to the kernel. tools/osbuild.py puts one kernel
+and several programs together.
 """
 import re
 import sys
@@ -41,7 +49,15 @@ PRIMS = {
     "cons": 2, "car": 1, "cdr": 1, "rplaca": 2, "rplacd": 2,
     "+": 2, "-": 2, "*": 2,
 }
-PREDICATES = {"<", ">", "<=", ">=", "=", "eq", "null", "consp", "atom", "numberp"}
+PREDICATES = {"<", ">", "<=", ">=", "=", "eq", "null", "consp", "atom", "numberp",
+              "securep"}
+# Primitives that only some modes have. (securep x) is true of a pointer to
+# a secure cell. The first argument of user-reg and set-user-reg is a
+# register number written in the program, 1 to 15.
+KERNEL_PRIMS = {"securep": 1, "user-reg": 1, "set-user-reg": 2, "kstate": 0,
+                "set-kstate": 1, "set-timer": 1, "out": 1, "halt": 1}
+USER_PRIMS = {"securep": 1, "syscall": 3}
+MODES = {"bare": {}, "kernel": KERNEL_PRIMS, "user": USER_PRIMS}
 ALIASES = {"not": "null", "first": "car", "rest": "cdr", "second": "cadr",
            "third": "caddr", "integerp": "numberp", "eql": "eq"}
 SPECIAL = {"quote", "function", "if", "progn", "let", "let*", "setq", "while",
@@ -99,9 +115,18 @@ def show(e):
 # ---------------------------------------------------------------- compiler
 
 class Compiler:
-    def __init__(self):
+    def __init__(self, mode="bare", symbols=None):
+        if mode not in MODES:
+            raise CompileError("unknown mode %s" % mode)
+        self.mode = mode
+        self.prims = dict(PRIMS, **MODES[mode])
+        self.push = "spush" if mode == "kernel" else "push"
+        self.externs = []          # labels this unit calls but does not define
         self.functions = {}        # name -> (label, parameter list)
-        self.symbols = {"t": 1}    # symbol name -> id
+        # symbol name -> id; several units share one table so that a symbol
+        # means the same thing in all of them
+        self.symbols = symbols if symbols is not None else {"t": 1}
+        self.symbols.setdefault("t", 1)
         self.nlabels = 0
         self.ngensyms = 0
         self.main_forms = []       # expanded top-level forms, in order
@@ -250,8 +275,14 @@ class Compiler:
             for nxt in a[1:]:
                 out = [h, out, nxt]
             return [h, X(out[1]), X(out[2])]
-        if h in PRIMS:
-            need(PRIMS[h])
+        if h in ("user-reg", "set-user-reg") and h in self.prims:
+            need(self.prims[h])
+            if not isinstance(a[0], int) or not 1 <= a[0] <= 15:
+                raise CompileError("%s needs a register number 1..15: %s"
+                                   % (h, show(e)))
+            return [h, a[0]] + [X(f) for f in a[1:]]
+        if h in self.prims:
+            need(self.prims[h])
             return [h] + [X(f) for f in a]
         if h == "funcall":
             need(1, 6)
@@ -272,14 +303,17 @@ class Compiler:
         defuns, main = [], []
         taken = set()
         for f in forms:
-            if isinstance(f, list) and f[0] == "defun":
-                if len(f) < 3 or not isinstance(f[1], Sym):
+            if isinstance(f, list) and f[0] in ("defun", "extern"):
+                # (extern name (params)) declares a function written in
+                # assembly elsewhere, with the usual calling convention.
+                if (len(f) < 3 or not isinstance(f[1], Sym)
+                        or (f[0] == "extern" and len(f) != 3)):
                     raise CompileError("malformed %s" % show(f))
                 name = f[1]
                 params = [] if f[2] == NIL else f[2]
                 if name in self.functions:
                     raise CompileError("function %s defined twice" % name)
-                if name in PRIMS or name in SPECIAL or name in ALIASES:
+                if name in self.prims or name in SPECIAL or name in ALIASES:
                     raise CompileError("cannot redefine built-in %s" % name)
                 if (not isinstance(params, list)
                         or not all(isinstance(p, Sym) for p in params)
@@ -293,7 +327,10 @@ class Compiler:
                     label += "_"
                 taken.add(label)
                 self.functions[name] = (label, params)
-                defuns.append(f)
+                if f[0] == "extern":
+                    self.externs.append(label)
+                else:
+                    defuns.append(f)
             else:
                 main.append(f)
 
@@ -436,7 +473,7 @@ class FnCompiler:
                 r = True
             elif h == "let":
                 r = all(self.call_free(i) for _, i in e[1]) and self.call_free(e[2])
-            elif h in PRIMS or h in ("if", "progn", "setq", "while", "and", "or"):
+            elif h in self.c.prims or h in ("if", "progn", "setq", "while", "and", "or"):
                 r = all(self.call_free(x) for x in e[1:])
             else:
                 r = False
@@ -465,7 +502,7 @@ class FnCompiler:
                 nheld += 1
             else:
                 where[i] = None
-                self.emit("push r1")
+                self.emit("%s r1" % self.c.push)
         self.hold_depth -= nheld
         if hard:
             self.mov(targets[hard[-1]], "r1")
@@ -492,9 +529,22 @@ class FnCompiler:
         """Jump to label if e is true (sense) or false (not sense)."""
         if isinstance(e, list):
             h = e[0]
-            if h in ("null", "consp", "atom", "numberp"):
+            if h in ("consp", "atom") and self.c.mode == "kernel":
+                # The kernel handles both kinds of cell.
                 (r,) = self.operands([e[1]], ["r1"])
-                tag = {"null": "nil", "numberp": "fixnum"}.get(h, "cons")
+                if sense == (h == "consp"):
+                    self.emit("btag %s, cons, %s" % (r, label))
+                    self.emit("btag %s, scons, %s" % (r, label))
+                else:
+                    skip = self.c.new_label()
+                    self.emit("btag %s, cons, %s" % (r, skip))
+                    self.emit("bntag %s, scons, %s" % (r, label))
+                    self.place(skip)
+                return
+            if h in ("null", "consp", "atom", "numberp", "securep"):
+                (r,) = self.operands([e[1]], ["r1"])
+                tag = {"null": "nil", "numberp": "fixnum",
+                       "securep": "scons"}.get(h, "cons")
                 hit = sense if h != "atom" else not sense
                 self.emit("%s %s, %s, %s" % ("btag" if hit else "bntag", r, tag, label))
                 return
@@ -589,7 +639,31 @@ class FnCompiler:
             self.arith(h, e[1], e[2])
         elif h == "cons":
             ra, rb = self.operands(e[1:], ["r1", "r2"])
-            self.emit("cons r1, %s, %s" % (ra, rb))
+            self.emit("%s r1, %s, %s"
+                      % ("scons" if self.c.mode == "kernel" else "cons", ra, rb))
+        elif h == "user-reg":
+            self.emit("getu r1, r%d" % e[1])
+        elif h == "set-user-reg":
+            (ra,) = self.operands(e[2:], ["r1"])
+            self.emit("setu r%d, %s" % (e[1], ra))
+            self.mov("r1", ra)
+        elif h == "kstate":
+            self.emit("mfs r1, kstate")
+        elif h in ("set-kstate", "set-timer"):
+            (ra,) = self.operands(e[1:], ["r1"])
+            self.emit("mts %s, %s" % (h[4:], ra))
+            self.mov("r1", ra)
+        elif h == "out":
+            (ra,) = self.operands(e[1:], ["r1"])
+            self.emit("out %s" % ra)
+            self.mov("r1", ra)
+        elif h == "halt":
+            self.operands(e[1:], ["r1"], allow_home=False)
+            self.emit("halt")
+        elif h == "syscall":
+            # The kernel changes r1 and nothing else the program can see.
+            self.operands(e[1:], ["r1", "r2", "r3"], allow_home=False)
+            self.emit("svc")
         elif h in ("car", "cdr"):
             (ra,) = self.operands(e[1:], ["r1"])
             self.emit("%s r1, %s" % (h, ra))
@@ -690,12 +764,18 @@ class FnCompiler:
 
     def finish(self):
         if self.name is None:
-            return ["main:"] + self.lines + ["    halt"]
+            end = {"bare": ["    halt"],
+                   # the kernel's start-up code ends by entering a program
+                   "kernel": ["    eret"],
+                   # a program ends by giving its value to the kernel
+                   "user": ["    mov r2, r1", "    li r1, 0", "    svc", "    halt"],
+                   }[self.c.mode]
+            return ["main:"] + self.lines + end
         saved = HOME[:self.maxhome]
         out = ["%s:    ; (%s %s)" % (self.label, self.name, " ".join(self.params))]
         if self.makes_call:
-            out.append("    push lr")
-        out += ["    push %s" % r for r in saved]
+            out.append("    %s lr" % self.c.push)
+        out += ["    %s %s" % (self.c.push, r) for r in saved]
         out += ["    mov %s, %s" % (HOME[i], ARGS[i]) for i in range(len(self.params))]
         if self.loops:
             out.append(self.body_label + ":")
@@ -710,21 +790,25 @@ class FnCompiler:
         return out
 
 
-def compile_text(text, source="<input>"):
+def compile_text(text, source="<input>", mode="bare", symbols=None):
     """Returns (assembly text, {symbol name: id})."""
-    comp = Compiler()
+    comp = Compiler(mode, symbols)
     return comp.compile(text, source), comp.symbols
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    mode = "bare"
+    if args and args[0] in ("--kernel", "--user"):
+        mode = args.pop(0)[2:]
+    if len(args) != 2:
         sys.exit(__doc__)
     try:
-        with open(sys.argv[1]) as f:
-            asm_text, _ = compile_text(f.read(), sys.argv[1])
+        with open(args[0]) as f:
+            asm_text, _ = compile_text(f.read(), args[0], mode)
     except CompileError as e:
-        sys.exit("%s: %s" % (sys.argv[1], e))
-    with open(sys.argv[2], "w") as f:
+        sys.exit("%s: %s" % (args[0], e))
+    with open(args[1], "w") as f:
         f.write(asm_text)
 
 

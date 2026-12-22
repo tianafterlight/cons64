@@ -6,10 +6,15 @@ through tools/lispc.py first. Each test declares what it expects in comments:
 
     ; param: AW=6               build the hardware with this parameter
     ; expect: halt              ran to HALT without trapping
-    ; expect: trap oom          trapped with this cause (type|oom|illegal|jump)
+    ; expect: trap oom          trapped with this cause
+                                (type|oom|illegal|jump|prot|priv)
     ; expect: r1 fixnum 55      register r1 holds this fixnum
     ; expect: gc >= 3           any RESULT field, compared with == >= <=
     ; expect-value: (1 2 3)     r1 printed as a Lisp value
+    ; expect-out: 7             the next word the kernel sent to the console
+
+Operating-system tests are tests/os/*.os: the kernel in os/kernel.lisp plus
+the programs in the file, built into one image by tools/osbuild.py.
 
 A test that does not set CACHE itself is first run with the ideal one-cycle
 heap (CACHE=0), where its expectations are checked. It is then run again
@@ -30,7 +35,7 @@ import asm    # noqa: E402
 import lispc  # noqa: E402
 import lispi  # noqa: E402
 
-CAUSES = {"type": 1, "oom": 2, "illegal": 3, "jump": 4}
+CAUSES = {"type": 1, "oom": 2, "illegal": 3, "jump": 4, "prot": 5, "priv": 6}
 CAUSE_NAMES = {v: k for k, v in CAUSES.items()}
 RTL = sorted(glob.glob(os.path.join(ROOT, "rtl", "*.v")))
 
@@ -53,17 +58,31 @@ CACHE_CONFIGS = [
 # What a cache configuration must leave unchanged.
 SAME_KEYS = ["halted", "trapped", "cause", "r1_tag", "r1_val", "r2_tag",
              "r2_val", "gc", "copied", "instrs", "r1_cells", "r1_adj",
-             "r2_cells", "r2_adj"]
+             "r2_cells", "r2_adj", "kentries", "outs"]
 CACHED_MAX_CYCLES = 20000000
 SIM_TIMEOUT = 600   # seconds of wall time for one simulation
+if os.environ.get("CONS64_QUICK"):
+    # A faster pass, for trying out a change: one cache configuration
+    # instead of four, and less patience with a design that hangs.
+    CACHE_CONFIGS = CACHE_CONFIGS[1:2]
+    CACHED_MAX_CYCLES = 6000000
+    SIM_TIMEOUT = 150
 
 
 def parse_header(text):
-    params, checks, value = {}, [], None
+    """Returns (params, checks, expected value, expected console lines)."""
+    params, checks, value, console = {}, [], None, None
     for line in text.splitlines():
         m = re.match(r"\s*;+\s*param:\s*(\w+)\s*=\s*(\d+)", line)
         if m:
             params[m.group(1)] = int(m.group(2))
+            continue
+        m = re.match(r"\s*;+\s*expect-out:\s*(.+?)\s*$", line)
+        if m:
+            console = (console or []) + [m.group(1)]
+            continue
+        if re.match(r"\s*;+\s*expect-no-out\s*$", line):
+            console = console or []
             continue
         m = re.match(r"\s*;+\s*expect-value:\s*(.+?)\s*$", line)
         if m:
@@ -73,7 +92,7 @@ def parse_header(text):
         m = re.match(r"\s*;+\s*expect:\s*(.+?)\s*$", line)
         if not m:
             continue
-        e = m.group(1).split()
+        e = re.split(r"\s{2,}", m.group(1))[0].split()   # a note may follow
         if e == ["halt"]:
             checks += [("halted", "==", 1), ("trapped", "==", 0)]
         elif e[0] == "trap" and len(e) == 2:
@@ -84,7 +103,7 @@ def parse_header(text):
             checks.append((e[0], e[1], int(e[2])))
         else:
             raise SystemExit("bad expectation: %s" % line)
-    return params, checks, value
+    return params, checks, value, console
 
 
 def build_sim(params):
@@ -102,16 +121,29 @@ def build_sim(params):
 
 
 def simulate(path, params, name=None, max_cycles=None):
-    """Build and run one program. Returns (result fields, printed value)."""
+    """Build and run one program. Returns (result fields, printed value).
+
+    The result fields also hold "console": the lines the kernel printed.
+    """
     os.makedirs(BUILD, exist_ok=True)
     name = name or os.path.splitext(os.path.basename(path))[0]
     with open(path) as f:
         text = f.read()
     symbols = {}
-    if path.endswith(".lisp"):
+    if path.endswith(".os"):
+        import osbuild
+        text, symbols = osbuild.build_text(text, os.path.relpath(path, ROOT))
+    elif path.endswith(".lisp"):
         text, symbols = lispc.compile_text(text, os.path.relpath(path, ROOT))
+    if not path.endswith(".s"):
         with open(os.path.join(BUILD, name + ".s"), "w") as f:
             f.write(text)
+    return simulate_asm(text, symbols, params, name, max_cycles)
+
+
+def simulate_asm(text, symbols, params, name, max_cycles=None):
+    """Assemble and run assembly text. Returns what simulate() returns."""
+    os.makedirs(BUILD, exist_ok=True)
     hexfile = os.path.join(BUILD, name + ".hex")
     with open(hexfile, "w") as f:
         for w in asm.assemble(text):
@@ -135,16 +167,18 @@ def simulate(path, params, name=None, max_cycles=None):
             res[k] = -1
             res["undefined"] += 1
     names = {v: k for k, v in symbols.items()}
-    value = re.search(r"^VALUE (.*)$", out, re.M).group(1)
-    value = re.sub(r"#s(\d+)", lambda g: names.get(int(g.group(1)), g.group(0)), value)
-    return res, value
+
+    def named(s):
+        return re.sub(r"#s(\d+)", lambda g: names.get(int(g.group(1)), g.group(0)), s)
+    res["console"] = [named(s) for s in re.findall(r"^OUT (.*)$", out, re.M)]
+    return res, named(re.search(r"^VALUE (.*)$", out, re.M).group(1))
 
 
 def run_one(path):
     rel = os.path.relpath(path, os.path.join(ROOT, "tests"))
     shown = os.path.splitext(rel)[0]
     with open(path) as f:
-        params, checks, want_value = parse_header(f.read())
+        params, checks, want_value, want_console = parse_header(f.read())
     pinned = "CACHE" in params
     name = shown.replace(os.sep, "_")
     try:
@@ -155,6 +189,11 @@ def run_one(path):
     problems = []
     if res["timeout"]:
         problems.append("timed out")
+    if res["sec_fail"] and not any(c[0] == "sec_fail" for c in checks):
+        problems.append("the normal world reached secure memory %d time(s)"
+                        % res["sec_fail"])
+    if want_console is not None and res["console"] != want_console:
+        problems.append("console: wanted %s, got %s" % (want_console, res["console"]))
     if res["undefined"]:
         problems.append("the result contains undefined (x) values")
     if res["inv_fail"]:
@@ -191,6 +230,12 @@ def run_one(path):
         if res2["inv_fail"]:
             problems.append("%s: heap invariant violated %d time(s)"
                             % (where, res2["inv_fail"]))
+        if res2["sec_fail"]:
+            problems.append("%s: the normal world reached secure memory %d time(s)"
+                            % (where, res2["sec_fail"]))
+        if res2["console"] != res["console"]:
+            problems.append("%s: console is %s, but %s without caches"
+                            % (where, res2["console"], res["console"]))
         for key in SAME_KEYS:
             if res2[key] != res[key]:
                 problems.append("%s: %s is %d, but %d without caches"
@@ -204,6 +249,9 @@ def run_one(path):
 def main():
     tests = sorted(glob.glob(os.path.join(ROOT, "tests", "*.s")))
     tests += sorted(glob.glob(os.path.join(ROOT, "tests", "lisp", "*.lisp")))
+    tests += sorted(glob.glob(os.path.join(ROOT, "tests", "os", "*.os")))
+    if len(sys.argv) > 1:       # run only the tests whose names contain a word
+        tests = [t for t in tests if any(w in t for w in sys.argv[1:])]
     failed = 0
     print("%-20s %-5s %8s %8s %5s %9s %9s" % (
         "test", "", "cycles", "instrs", "gcs", "gc cycles", "cached"))

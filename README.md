@@ -1,9 +1,10 @@
 # cons64
 
 A small Lisp processor in Verilog: 64-bit tagged words, cons-cell memory, a
-garbage collector built into the hardware, and a three-level cache with a
-stride predictor in front of the heap. It comes with a compiler for a small
-Lisp, so you can write programs like this and run them on the simulated chip:
+garbage collector built into the hardware, a three-level cache with a
+stride predictor in front of the heap, and a secure world that a small
+operating system kernel runs in. It comes with a compiler for a small Lisp,
+so you can write programs like this and run them on the simulated chip:
 
 ```lisp
 (defun insert (x l)
@@ -28,6 +29,9 @@ and is clean under `verilator --lint-only -Wall`. It has not been synthesized or
 run on an FPGA. The cache latencies are model parameters, not measurements of
 real memory. The Lisp is a small subset with no closures, strings or
 division yet; [docs/LISP.md](docs/LISP.md) lists what is and is not there.
+The kernel is small too: several programs, time slicing, messages and
+protected kernel memory, with no input devices or storage.
+[docs/OS.md](docs/OS.md) describes it.
 
 ## What is different from the 1980s machines
 
@@ -36,7 +40,7 @@ division yet; [docs/LISP.md](docs/LISP.md) lists what is and is not there.
 | Lists scattered through memory, so walking one is a chain of cache misses | The collector copies each list's cells to consecutive addresses (cdr-chasing). L1, L2 and L3 caches sit in front of the heap, and a stride predictor fetches the next cells of a list before the program reaches them | Done, in simulation |
 | Odd 36- and 40-bit words to make room for tags | 4 tag bits inside an ordinary 64-bit word, 60-bit payload | Done |
 | Microcoded stack machine | Register machine with overlapping fetch and execute; tag checks run in execute | Done |
-| One address space, no protection | Pointers cannot be forged: only `CONS` makes one, arithmetic on a pointer traps, indirect jumps need a code-tagged word | Partly: memory safety, no isolation between programs yet |
+| One address space, no protection | Still one address space, protected without page tables. Pointers cannot be forged: only `CONS` makes one, arithmetic on a pointer traps, indirect jumps need a code-tagged word. A kernel runs in a secure world with its own registers, code and memory cells; a program handed a pointer to a secure cell can keep it but not open it | Done, in simulation. Programs share one heap and one set of caches |
 | Garbage collection pauses the program | Collection is a hardware state machine, but it still stops the processor while it runs | Not yet |
 | Single processor | Single processor | Not started |
 
@@ -56,7 +60,10 @@ This builds each program in `tests/`, simulates it, and checks the result.
 After every collection the testbench also verifies that every live pointer
 still points at a whole cell in the live heap. Each program runs once with an
 ideal one-cycle heap and again behind four different cache configurations,
-and the caches are only allowed to change how many cycles it takes.
+and the caches are only allowed to change how many cycles it takes. The
+tests in `tests/os/` are whole systems: the kernel and several programs,
+some of them hostile. `make quick` runs everything with one cache
+configuration instead of four.
 
 To run one Lisp program and print its value:
 
@@ -64,11 +71,24 @@ To run one Lisp program and print its value:
 python3 tools/run.py tests/lisp/sort.lisp
 ```
 
+To run several programs at once under the kernel:
+
+```bash
+python3 tools/run.py tests/os/preempt.os
+```
+
 To compare compiled code against the reference interpreter on 500 random
 programs:
 
 ```bash
 make fuzz
+```
+
+To do the same with the programs running as processes under the kernel,
+interrupted at random points:
+
+```bash
+make fuzz-os
 ```
 
 To measure what the caches and the stride predictor do to a list walk:
@@ -84,6 +104,34 @@ the stride predictor off:
 ```bash
 python3 tools/run.py tests/lisp/sort.lisp CACHE=0
 ```
+
+## An operating system in 110 lines of Lisp
+
+The kernel in [os/kernel.lisp](os/kernel.lisp) is written in the same Lisp
+and compiled by the same compiler. It runs in the secure world, where every
+cell it makes is one that programs cannot read or write. Programs run in the
+normal world and reach the kernel through one instruction.
+
+This system has two programs. The first seals a secret and sends the sealed
+box to the second, which tries to open it:
+
+```lisp
+;;; program
+(let ((box (seal 42)))
+  (send 2 box)
+  (list 'opened (unseal box)))
+;;; program
+(defun next () (let ((m (recv))) (if (null m) (progn (yield) (next)) m)))
+(car (next))
+```
+
+The second program holds a genuine pointer to the cell with 42 in it, and
+`car` of that pointer faults in hardware. The kernel ends that program and
+the first one finishes: the machine reports `((1 (opened 42)) (2 killed 5))`.
+
+What the hardware adds to make this possible is small: a second set of
+registers, one more pointer tag, one bit per heap cell, a timer, and eight
+instructions. [docs/OS.md](docs/OS.md) has the system calls and the design.
 
 ## What assembly looks like
 
@@ -156,21 +204,25 @@ ratios between real cache levels.
 
 | Path | Contents |
 |---|---|
-| `rtl/cons64_core.v` | Two-stage processor pipeline, register file and tag checks |
+| `rtl/cons64_core.v` | Two-stage processor pipeline, both worlds' registers, tag and privilege checks |
 | `rtl/cons64_gc.v` | Allocator and copying collector |
 | `rtl/cons64_memsys.v` | Heap RAM, with L1, L2 and L3 in front of it when `CACHE=1` |
 | `rtl/cons64_cache.v` | One cache level: set-associative, write-back |
 | `rtl/cons64_stride.v` | Stride predictor that tells L1 what to fetch next |
-| `rtl/cons64_top.v` | Core, collector, heap memory system and code ROM wired together |
+| `rtl/cons64_top.v` | Core, collector, heap memory system and code ROM wired together; the secure-cell check at the memory |
+| `os/kernel.lisp`, `os/user.lisp` | The kernel, and the functions programs call it with |
 | `tb/tb.v` | Testbench and heap invariant checker |
 | `tools/lispc.py` | Lisp compiler |
 | `tools/lispi.py` | Reference interpreter, used to check the compiler |
 | `tools/asm.py` | Assembler |
 | `tools/run.py` | Run one program |
+| `tools/osbuild.py` | Links the kernel and some programs into one image |
 | `tools/run_tests.py`, `tools/fuzz.py` | Test runner and random-program fuzzer |
+| `tools/fuzz_os.py` | The fuzzer again, with the programs as processes under the kernel |
 | `tools/bench_cache.py` | List-walk measurement across memory layouts and cache settings |
-| `tests/`, `tests/lisp/` | Assembly and Lisp test programs with their expected results |
-| `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches |
+| `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
+| `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds |
+| `docs/OS.md` | The kernel: system calls, sealed boxes, scheduling, limits |
 | `docs/LISP.md` | The Lisp dialect and how it is compiled |
 
 ## Roadmap
@@ -184,7 +236,10 @@ ratios between real cache levels.
 4. Allocate without fetching: `CONS` into a fresh cache line currently reads
    the old contents of that line from memory first, only to overwrite them.
 5. Vectors, strings and wider integers; arithmetic overflow currently wraps.
-6. Isolation between programs, building on the unforgeable pointers.
+6. Give the kernel more to manage: console input and interrupts from
+   devices, a receive that waits, programs loaded after start-up.
+7. Save a program's registers without allocating: a context switch costs 243
+   instructions today, most of them building and taking apart a list.
 
 ## Lineage
 

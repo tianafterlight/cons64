@@ -8,7 +8,12 @@
 `define TAG_NIL    4'd2   // the empty list / false
 `define TAG_SYMBOL 4'd3   // payload = symbol id
 `define TAG_CODE   4'd4   // payload = code address (return addresses)
+`define TAG_SCONS  4'd5   // pointer to a cell in secure memory (see below)
 `define TAG_FWD    4'd15  // collector-internal forwarding word
+
+// The machine has two worlds. The secure world runs the kernel. The normal
+// world runs programs, and cannot read or write a cell made by SCONS: it can
+// hold the pointer, pass it around and compare it, and nothing else.
 
 `define WORD_NIL   {`TAG_NIL, 60'd0}
 
@@ -36,6 +41,25 @@
 `define OP_BNTAG  6'h15
 `define OP_GC     6'h16
 `define OP_LCODE  6'h17
+// Secure world only, except SVC, which is how the normal world asks for it.
+`define OP_SCONS  6'h18   // allocate a secure cell
+`define OP_SVC    6'h19   // normal world: enter the secure world
+`define OP_ERET   6'h1A   // return to the normal world at EPC
+`define OP_MFS    6'h1B   // read a special register
+`define OP_MTS    6'h1C   // write a special register
+`define OP_GETU   6'h1D   // read a normal-world register
+`define OP_SETU   6'h1E   // write a normal-world register
+`define OP_OUT    6'h1F   // send a word to the console
+
+// Special registers, for MFS and MTS.
+`define SP_EPC      4'd0  // where the normal world resumes (a code word)
+`define SP_CAUSE    4'd1  // why the secure world was entered (read only)
+`define SP_KSTATE   4'd2  // any word; the kernel's root pointer
+`define SP_TIMER    4'd3  // normal-world instructions left before an interrupt
+`define SP_SECLIMIT 4'd4  // code below this address belongs to the secure world
+`define SP_RESERVE  4'd5  // heap words kept back from the normal world
+`define SP_ULIVE    4'd6  // cells the normal world's registers reached at the
+                          // last collection (read only)
 
 // Trap causes.
 `define CAUSE_NONE    4'd0
@@ -43,5 +67,9 @@
 `define CAUSE_OOM     4'd2  // heap still full after a collection
 `define CAUSE_ILLEGAL 4'd3  // unknown opcode
 `define CAUSE_JUMP    4'd4  // indirect jump through a non-code word
+`define CAUSE_PROT    4'd5  // touched memory or code of the other world
+`define CAUSE_PRIV    4'd6  // secure-world instruction in the normal world
+`define CAUSE_SVC     4'd8  // the normal world executed SVC
+`define CAUSE_TIMER   4'd9  // the timer ran out
 
 `endif
