@@ -10,6 +10,12 @@ through tools/lispc.py first. Each test declares what it expects in comments:
     ; expect: r1 fixnum 55      register r1 holds this fixnum
     ; expect: gc >= 3           any RESULT field, compared with == >= <=
     ; expect-value: (1 2 3)     r1 printed as a Lisp value
+
+A test that does not set CACHE itself is first run with the ideal one-cycle
+heap (CACHE=0), where its expectations are checked. It is then run again
+with each cache configuration in CACHE_CONFIGS, and everything except the
+cycle counts has to come out the same: the caches may only change timing.
+A test that sets CACHE is run once, exactly as declared.
 """
 import glob
 import os
@@ -27,6 +33,29 @@ import lispi  # noqa: E402
 CAUSES = {"type": 1, "oom": 2, "illegal": 3, "jump": 4}
 CAUSE_NAMES = {v: k for k, v in CAUSES.items()}
 RTL = sorted(glob.glob(os.path.join(ROOT, "rtl", "*.v")))
+
+# Cache configurations every ordinary test is repeated with. The small ones
+# have far fewer lines than even a 64-word heap, so lines are evicted through
+# all three levels constantly.
+CACHE_CONFIGS = [
+    ("as shipped", {"CACHE": 1}),
+    ("tiny", {"CACHE": 1, "LINE_WORDS": 2, "L1_SETS": 2, "L2_SETS": 2,
+              "L3_SETS": 4, "L2_LAT": 1, "L3_LAT": 1, "MEM_LAT": 2}),
+    ("direct-mapped", {"CACHE": 1, "LINE_WORDS": 4, "PF_DIST": 1,
+                       "L1_SETS": 2, "L1_WAYS": 1, "L2_SETS": 4, "L2_WAYS": 1,
+                       "L3_SETS": 8, "L3_WAYS": 1,
+                       "L2_LAT": 1, "L3_LAT": 2, "MEM_LAT": 3}),
+    ("4-way, no prefetch", {"CACHE": 1, "PREFETCH": 0, "LINE_WORDS": 16,
+                            "L1_SETS": 2, "L1_WAYS": 4, "L2_SETS": 2,
+                            "L2_WAYS": 4, "L3_SETS": 4, "L3_WAYS": 4,
+                            "L2_LAT": 1, "L3_LAT": 1, "MEM_LAT": 2}),
+]
+# What a cache configuration must leave unchanged.
+SAME_KEYS = ["halted", "trapped", "cause", "r1_tag", "r1_val", "r2_tag",
+             "r2_val", "gc", "copied", "instrs", "r1_cells", "r1_adj",
+             "r2_cells", "r2_adj"]
+CACHED_MAX_CYCLES = 20000000
+SIM_TIMEOUT = 600   # seconds of wall time for one simulation
 
 
 def parse_header(text):
@@ -90,12 +119,21 @@ def simulate(path, params, name=None, max_cycles=None):
     cmd = ["vvp", "-n", build_sim(params), "+hex=" + hexfile]
     if max_cycles:
         cmd.append("+max=%d" % max_cycles)
-    out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         universal_newlines=True).stdout
+    try:
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             universal_newlines=True, timeout=SIM_TIMEOUT).stdout
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("simulation did not finish in %d seconds" % SIM_TIMEOUT)
     m = re.search(r"^RESULT (.*)$", out, re.M)
     if not m:
-        raise RuntimeError("simulation produced no RESULT line:\n" + out)
-    res = {k: int(v) for k, v in (kv.split("=") for kv in m.group(1).split())}
+        raise RuntimeError("simulation produced no RESULT line:\n" + out[-2000:])
+    res = {"undefined": 0}
+    for k, v in (kv.split("=") for kv in m.group(1).split()):
+        try:
+            res[k] = int(v)
+        except ValueError:          # an x or z reached the result
+            res[k] = -1
+            res["undefined"] += 1
     names = {v: k for k, v in symbols.items()}
     value = re.search(r"^VALUE (.*)$", out, re.M).group(1)
     value = re.sub(r"#s(\d+)", lambda g: names.get(int(g.group(1)), g.group(0)), value)
@@ -107,13 +145,18 @@ def run_one(path):
     shown = os.path.splitext(rel)[0]
     with open(path) as f:
         params, checks, want_value = parse_header(f.read())
+    pinned = "CACHE" in params
+    name = shown.replace(os.sep, "_")
     try:
-        res, value = simulate(path, params, shown.replace(os.sep, "_"))
+        res, value = simulate(path, params if pinned else dict(params, CACHE=0),
+                              name, CACHED_MAX_CYCLES if pinned else None)
     except (RuntimeError, asm.AsmError, lispc.CompileError) as e:
         return shown, False, [str(e)], {}
     problems = []
     if res["timeout"]:
         problems.append("timed out")
+    if res["undefined"]:
+        problems.append("the result contains undefined (x) values")
     if res["inv_fail"]:
         problems.append("heap invariant violated %d time(s)" % res["inv_fail"])
     if not checks:
@@ -132,6 +175,29 @@ def run_one(path):
         if ref != value:
             problems.append("interpreter disagrees: it says %s, hardware says %s"
                             % (ref, value))
+    for label, cfg in ([] if pinned else CACHE_CONFIGS):
+        where = "with caches (%s)" % label
+        try:
+            res2, value2 = simulate(path, dict(params, **cfg), name, CACHED_MAX_CYCLES)
+        except RuntimeError as e:
+            problems.append("%s: %s" % (where, e))
+            continue
+        if label == "as shipped":
+            res["cached_cycles"] = res2["cycles"]
+        if res2["undefined"]:
+            problems.append("%s: the result contains undefined (x) values" % where)
+        if res2["timeout"]:
+            problems.append("%s: timed out" % where)
+        if res2["inv_fail"]:
+            problems.append("%s: heap invariant violated %d time(s)"
+                            % (where, res2["inv_fail"]))
+        for key in SAME_KEYS:
+            if res2[key] != res[key]:
+                problems.append("%s: %s is %d, but %d without caches"
+                                % (where, key, res2[key], res[key]))
+        if value2 != value:
+            problems.append("%s: value is %s, but %s without caches"
+                            % (where, value2, value))
     return shown, not problems, problems, res
 
 
@@ -139,16 +205,20 @@ def main():
     tests = sorted(glob.glob(os.path.join(ROOT, "tests", "*.s")))
     tests += sorted(glob.glob(os.path.join(ROOT, "tests", "lisp", "*.lisp")))
     failed = 0
-    print("%-20s %-5s %8s %8s %5s %9s" % ("test", "", "cycles", "instrs", "gcs", "gc cycles"))
+    print("%-20s %-5s %8s %8s %5s %9s %9s" % (
+        "test", "", "cycles", "instrs", "gcs", "gc cycles", "cached"))
     for path in tests:
         name, ok, problems, res = run_one(path)
-        print("%-20s %-5s %8s %8s %5s %9s" % (
+        print("%-20s %-5s %8s %8s %5s %9s %9s" % (
             name, "PASS" if ok else "FAIL", res.get("cycles", "-"),
-            res.get("instrs", "-"), res.get("gc", "-"), res.get("gc_cycles", "-")))
+            res.get("instrs", "-"), res.get("gc", "-"), res.get("gc_cycles", "-"),
+            res.get("cached_cycles", "-")))
         for p in problems:
             print("    " + p)
         failed += not ok
-    print("\n%d of %d tests passed" % (len(tests) - failed, len(tests)))
+    print("\n'cycles' is with the ideal one-cycle heap, 'cached' with the caches as "
+          "shipped;\na test that sets CACHE itself shows only its own configuration.")
+    print("%d of %d tests passed" % (len(tests) - failed, len(tests)))
     sys.exit(1 if failed else 0)
 
 

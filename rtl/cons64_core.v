@@ -16,8 +16,12 @@ module cons64_core #(
     // code ROM, synchronous read
     output wire [PCW-1:0] rom_addr,
     input  wire [31:0]    rom_q,
-    // heap RAM, single port, synchronous read
+    // heap memory, one port. Read data arrives the cycle after the request
+    // is accepted. While `stall` is high the request has not been accepted:
+    // the whole core holds still and keeps asking.
+    input  wire           stall,
     output reg  [AW-1:0]  mem_addr,
+    output reg            mem_re,
     output reg            mem_we,
     output reg  [63:0]    mem_wdata,
     input  wire [63:0]    mem_rdata,
@@ -37,7 +41,8 @@ module cons64_core #(
     output wire           halted,
     output wire           trapped,
     output reg  [3:0]     cause,
-    output wire           retire
+    output wire           retire,
+    output wire [PCW-1:0] cur_pc     // address of the instruction in execute
 );
     localparam S_FETCH  = 3'd0,
                S_EXEC   = 3'd1,
@@ -98,6 +103,7 @@ module cons64_core #(
         rd_we         = 1'b0;
         rd_wdata      = 64'd0;
         mem_addr      = {AW{1'b0}};
+        mem_re        = 1'b0;
         mem_we        = 1'b0;
         mem_wdata     = 64'd0;
         alloc_bump    = 1'b0;
@@ -173,6 +179,7 @@ module cons64_core #(
                 if (ta == `TAG_NIL) begin
                     rd_we = 1'b1; rd_wdata = `WORD_NIL; fin = 1'b1;
                 end else if (ta == `TAG_CONS) begin
+                    mem_re = 1'b1;
                     mem_addr = (op == `OP_CDR) ? (pa[AW-1:0] | A_ONE) : pa[AW-1:0];
                     nstate = S_LOAD;
                 end else begin trap = 1'b1; trap_cause = `CAUSE_TYPE; end
@@ -290,7 +297,7 @@ module cons64_core #(
             cause       <= `CAUSE_NONE;
             gc_explicit <= 1'b0;
             for (i = 0; i < 16; i = i + 1) regs[i] <= `WORD_NIL;
-        end else begin
+        end else if (!stall) begin
             state       <= nstate;
             gc_explicit <= gc_explicit_n;
             if (fin)   pc <= pc_next;
@@ -306,5 +313,6 @@ module cons64_core #(
     assign root_rdata = regs[root_idx];
     assign halted     = (state == S_HALT);
     assign trapped    = (state == S_TRAP);
-    assign retire     = fin;
+    assign retire     = fin && !stall;
+    assign cur_pc     = pc;
 endmodule
