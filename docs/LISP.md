@@ -45,6 +45,33 @@ Limits: a function takes at most 6 parameters, and at most 7 variables
 
 A quoted list is built afresh each time the quote is evaluated.
 
+## Three modes
+
+The same compiler serves three purposes.
+
+| Mode | For | What changes |
+|---|---|---|
+| default | a whole program on the bare machine | nothing; ends with `halt` |
+| `--user` | a program under the kernel | adds `(syscall n a b)`, which is one `svc`, and `(securep x)`. The program ends by giving its value to the kernel. [os/user.lisp](../os/user.lisp) wraps the system calls in ordinary functions |
+| `--kernel` | the kernel itself | every cell, stack frames included, is made with `scons`, so it lives in secure memory. `consp` and `atom` accept both kinds of cell |
+
+Kernel mode adds a few forms that map onto secure-world instructions:
+
+| Form | Meaning |
+|---|---|
+| `(user-reg 3)` | the running program's register 3; the number is written in the source |
+| `(set-user-reg 3 v)` | set it |
+| `(kstate)`, `(set-kstate v)` | the `kstate` special register, the kernel's one global |
+| `(set-timer n)` | interrupt the program after `n` instructions |
+| `(out v)` | send `v` to the console |
+| `(halt v)` | stop the machine with value `v` |
+| `(securep x)` | true if `x` points to a secure cell |
+
+In any mode, `(extern name (params))` at top level declares a function that
+is written in assembly somewhere else and follows the usual calling
+convention. The kernel uses it for the few routines that need instructions
+Lisp has no form for. [OS.md](OS.md) describes the kernel.
+
 ## What the hardware gives you for free
 
 Type errors are caught by the processor, with no checks in the compiled code:

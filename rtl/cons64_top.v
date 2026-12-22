@@ -6,6 +6,8 @@ module cons64_top #(
     parameter PCW        = 14,
     parameter LINEARIZE  = 1,
     parameter ROM_FILE   = "",
+    parameter VECTOR     = 1,    // where the normal world enters the secure world
+    parameter SEC_CHECK  = 3,    // testing only; see cons64_core.v
     // heap memory system; see cons64_memsys.v
     parameter CACHE      = 1,    // 0 = ideal one-cycle heap, no caches
     parameter PREFETCH   = 1,    // 0 = caches without the stride predictor
@@ -37,7 +39,11 @@ module cons64_top #(
     output wire [31:0] l3_acc,
     output wire [31:0] l3_miss,
     output wire [31:0] pf_issued,
-    output wire [31:0] pf_used
+    output wire [31:0] pf_used,
+    // console: one word each time the kernel executes OUT
+    output wire        out_valid,
+    output wire [63:0] out_data,
+    output wire        world_ns       // 1 while in the normal world
 );
     // While the heap has not accepted a request, everything holds still:
     // the core, the collector and the instruction register.
@@ -56,38 +62,64 @@ module cons64_top #(
     wire [63:0]    c_wdata, g_wdata;
     wire           alloc_full, alloc_bump;
     wire           gc_start, gc_busy, gc_done;
-    wire [3:0]     root_idx;
+    wire [5:0]     root_idx;
     wire [63:0]    root_rdata, root_wdata;
     wire           root_we;
     wire [PCW-1:0] cur_pc;
+    wire           c_alloc, c_sec, g_alloc, g_sec, alloc_low;
+    wire [AW-1:0]  reserve, ulive;
+
+    // ---- secure memory ----
+    // One bit per cell says whether the cell belongs to the secure world.
+    // The bit is written when the cell is created, by SCONS or CONS or by
+    // the collector moving it, and at no other time. Every other request is
+    // checked against it: the normal world gets a fault, and the request
+    // never reaches the caches or the RAM. This repeats, at the memory, the
+    // check the core already makes on the pointer's tag.
+    reg  sec_map [0:(1<<(AW-1))-1];
+    wire [AW-2:0] c_cell    = c_addr[AW-1:1];
+    wire          mem_fault = ((SEC_CHECK & 2) != 0) && !gc_busy && world_ns &&
+                              (c_re || c_we) && !c_alloc && sec_map[c_cell];
 
     // The collector owns the memory port while it runs.
     wire [AW-1:0] m_addr  = gc_busy ? g_addr  : c_addr;
-    wire          m_re    = gc_busy ? g_re    : c_re;
-    wire          m_we    = gc_busy ? g_we    : c_we;
+    wire          m_re    = gc_busy ? g_re    : (c_re && !mem_fault);
+    wire          m_we    = gc_busy ? g_we    : (c_we && !mem_fault);
     wire [63:0]   m_wdata = gc_busy ? g_wdata : c_wdata;
+    wire          m_alloc = gc_busy ? g_alloc : c_alloc;
+    wire          m_sec   = gc_busy ? g_sec   : c_sec;
 
-    cons64_core #(.AW(AW), .PCW(PCW)) core (
+    integer si;
+    initial for (si = 0; si < (1 << (AW-1)); si = si + 1) sec_map[si] = 1'b0;
+    always @(posedge clk)
+        if (!stall && m_we && m_alloc) sec_map[m_addr[AW-1:1]] <= m_sec;
+
+    cons64_core #(.AW(AW), .PCW(PCW), .VECTOR(VECTOR), .SEC_CHECK(SEC_CHECK)) core (
         .clk(clk), .rst(rst),
         .rom_addr(rom_addr), .rom_q(rom_q),
         .stall(stall),
         .mem_addr(c_addr), .mem_re(c_re), .mem_we(c_we), .mem_wdata(c_wdata),
         .mem_rdata(mem_rdata),
-        .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_bump(alloc_bump),
+        .mem_alloc(c_alloc), .mem_sec(c_sec), .mem_fault(mem_fault),
+        .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_low(alloc_low),
+        .ulive(ulive), .reserve(reserve), .alloc_bump(alloc_bump),
         .gc_start(gc_start), .gc_done(gc_done),
         .root_idx(root_idx), .root_rdata(root_rdata),
         .root_we(root_we), .root_wdata(root_wdata),
         .halted(halted), .trapped(trapped), .cause(cause), .retire(retire),
-        .cur_pc(cur_pc)
+        .cur_pc(cur_pc), .world_ns(world_ns),
+        .out_valid(out_valid), .out_data(out_data)
     );
 
     cons64_gc #(.AW(AW), .LINEARIZE(LINEARIZE)) gc (
         .clk(clk), .rst(rst),
         .start(gc_start), .busy(gc_busy), .done(gc_done),
-        .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_bump(alloc_bump),
+        .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_low(alloc_low),
+        .ulive(ulive), .reserve(reserve), .alloc_bump(alloc_bump),
         .stall(stall),
         .mem_addr(g_addr), .mem_re(g_re), .mem_we(g_we), .mem_wdata(g_wdata),
         .mem_rdata(mem_rdata),
+        .mem_alloc(g_alloc), .mem_sec(g_sec),
         .root_idx(root_idx), .root_rdata(root_rdata),
         .root_we(root_we), .root_wdata(root_wdata),
         .gc_count(gc_count), .cells_copied(cells_copied)

@@ -12,6 +12,7 @@ a 60-bit payload in bits 59:0.
 | 2 | NIL | zero |
 | 3 | SYMBOL | symbol id |
 | 4 | CODE | code address |
+| 5 | SCONS | heap address of a cell in secure memory; see [Two worlds](#two-worlds) |
 | 15 | FWD | used only by the collector, never visible to programs |
 
 ## Registers
@@ -20,8 +21,13 @@ Sixteen registers, `r0` to `r15`. `r0` always reads NIL and ignores writes. All
 registers are NIL after reset. By assembler convention `r14` is `lr` (return
 address) and `r15` is `sp` (the stack, held as a list).
 
-The registers are the garbage collector's only roots. Because they are tagged,
-the collector knows exactly which ones hold pointers.
+There are two sets of these sixteen, one for each world; see
+[Two worlds](#two-worlds). An instruction uses the set of the world it runs
+in.
+
+The registers of both worlds, and the `kstate` special register, are the
+garbage collector's only roots. Because they are tagged, the collector knows
+exactly which ones hold pointers.
 
 ## Instructions
 
@@ -61,18 +67,32 @@ Instructions are 32 bits. Code lives in a separate ROM of up to 16384 words.
 | 15 | `bntag rd, tag, addr` | branch if it does not |
 | 16 | `gc` | force a collection |
 | 17 | `lcode rd, addr` | rd = code-tagged pointer to addr |
+| 18 | `scons rd, ra, rb` | like `cons`, but the cell is secure and rd is SCONS-tagged |
+| 19 | `svc` | normal world only: enter the secure world |
+| 1A | `eret` | enter the normal world at the address in `epc` |
+| 1B | `mfs rd, special` | rd = a special register |
+| 1C | `mts special, ra` | a special register = ra |
+| 1D | `getu rd, ra` | rd = the normal world's register ra |
+| 1E | `setu rd, ra` | the normal world's register rd = ra |
+| 1F | `out ra` | send ra to the console |
+
+Opcodes 18 and 1A to 1F, and `halt`, work only in the secure world.
 
 All jump and branch targets are absolute. Opcode 00 is illegal on purpose, so
 running into zeroed memory traps.
 
 Assembler shorthands: `push r` is `cons sp, r, sp`; `pop r` is `car r, sp`
-followed by `cdr sp, sp`; `call l` is `jal lr, l`; `ret` is `jr lr`.
+followed by `cdr sp, sp`; `call l` is `jal lr, l`; `ret` is `jr lr`; `spush r`
+is `scons sp, r, sp`, a push onto a stack of secure cells.
 
 Fixnum arithmetic wraps at 60 bits without trapping. That is a known gap.
 
 ## Traps
 
-A trap stops the processor and records a cause.
+A trap in the secure world stops the processor and records a cause. The
+same fault in the normal world does not stop anything: it enters the secure
+world with the cause in the `cause` special register, and the kernel decides
+what happens next.
 
 | Cause | Meaning |
 |---|---|
@@ -80,11 +100,15 @@ A trap stops the processor and records a cause.
 | 2 | out of memory: the heap is still full after a collection |
 | 3 | illegal instruction |
 | 4 | jump: `jr` through a word that is not code-tagged |
+| 5 | protection: touched a secure cell from the normal world, or ran the other world's code |
+| 6 | privilege: a secure-world instruction in the normal world |
+| 8 | not a fault: the normal world executed `svc` |
+| 9 | not a fault: the timer ran out |
 
 ## Why pointers cannot be forged
 
-Only `cons` produces a CONS-tagged word, and only `jal` and `lcode` produce a
-CODE-tagged word, in both cases from an address fixed in the program text.
+Only `cons` produces a CONS-tagged word, only `scons` a SCONS-tagged one, and
+only `jal` and `lcode` produce a CODE-tagged word, in both cases from an address fixed in the program text.
 Arithmetic refuses anything that is not a fixnum, and no instruction changes a
 tag. A program therefore cannot manufacture a pointer to memory it was not
 given, or jump to an address it computed.
@@ -120,13 +144,17 @@ The collector is a state machine in `rtl/cons64_gc.v` that shares the heap's
 single memory port with the core. It implements Cheney's copying algorithm:
 
 1. Flip: the empty space becomes the new active space.
-2. Forward each of the 16 registers.
+2. Forward each of the normal world's 16 registers.
 3. Scan the copied cells in order, forwarding each word, until the scan
-   pointer catches up with the allocation pointer.
+   pointer catches up with the allocation pointer. The number of cells
+   copied so far is what the normal world's registers reach. It is kept in
+   the `ulive` special register.
+4. Forward the secure world's 16 registers and `kstate`, and scan again.
 
-Forwarding a word means: if it is a CONS pointer into the old space, copy the
-cell it points to (unless already copied), leave a FWD word in the old cell,
-and replace the pointer with the new address.
+Forwarding a word means: if it is a CONS or SCONS pointer into the old space,
+copy the cell it points to (unless already copied), leave a FWD word in the
+old cell, and replace the pointer with the new address. The pointer keeps
+its tag, so a secure cell is still secure after it moves.
 
 ### cdr-chasing
 
@@ -254,14 +282,144 @@ prefetches started (`pf`), and prefetched lines that were later asked for
 - L1 is looked up and answers within one cycle. Whether that fits a real
   clock period is unknown until the design is synthesized.
 
+## Two worlds
+
+The processor is in one of two worlds. Reset starts it in the **secure
+world**, which can do everything: all the tests and programs written before
+there were two worlds run there unchanged. `eret` enters the **normal
+world**, where programs run under a kernel. The arrangement is that of a
+trusted execution environment such as Arm TrustZone, with one difference
+that comes from the tagged architecture: secure memory is marked cell by
+cell instead of by address range.
+
+| | Secure world | Normal world |
+|---|---|---|
+| Registers | its own 16 | its own 16; cannot see the others |
+| Cells made by `cons` | read and write | read and write |
+| Cells made by `scons` | read and write | hold, copy, compare the pointer; any `car`, `cdr`, `setcar` or `setcdr` is a protection fault |
+| Code | below `seclimit` only | from `seclimit` up only |
+| `halt`, `scons`, `eret`, `mfs`, `mts`, `getu`, `setu`, `out` | allowed | privilege fault |
+| A fault | stops the machine | enters the secure world |
+
+### Entering and leaving
+
+```mermaid
+flowchart LR
+    subgraph N[Normal world: code from seclimit up]
+        P1[Program 1]
+        P2[Program 2]
+    end
+    subgraph S[Secure world: code below seclimit]
+        V[Address 1] --> K[Kernel]
+    end
+    P1 -- svc, timer or fault --> V
+    P2 -- svc, timer or fault --> V
+    K -- eret --> P1
+    K -- eret --> P2
+```
+
+The normal world enters the secure world in three ways: it executes `svc`,
+the timer runs out, or it faults. All three do the same thing: switch to the
+secure world's registers, put the reason in `cause` and the address to
+resume at in `epc`, and continue at address 1 (parameter `VECTOR`). That
+address is the only way in. `eret` goes back: it switches registers and
+jumps to `epc`.
+
+Because each world has its own registers, nothing has to be saved for a
+quick call into the kernel and back, and nothing in the kernel's registers
+is ever visible to a program. The kernel reads and writes a program's
+registers one at a time with `getu` and `setu`.
+
+| Special register | | Contents |
+|---|---|---|
+| 0 | `epc` | where the normal world resumes; `mts` accepts only a code-tagged word |
+| 1 | `cause` | why the secure world was entered; read only |
+| 2 | `kstate` | any word. The kernel's root pointer: it survives from one entry to the next and the collector traces it |
+| 3 | `timer` | normal-world instructions left before a timer interrupt; 0 is off |
+| 4 | `seclimit` | first code address of the normal world. After reset every address is secure |
+| 5 | `reserve` | heap words kept back from the normal world |
+| 6 | `ulive` | cells the normal world's registers reached at the last collection; read only |
+
+### Secure memory
+
+`scons` makes a secure cell and returns a pointer tagged SCONS. The rule
+that the normal world cannot open such a cell is enforced twice, by two
+pieces of hardware that do not share logic:
+
+1. **At the processor.** `car`, `cdr`, `setcar` and `setcdr` look at the
+   pointer's tag before anything else, as they always did. In the normal
+   world SCONS is not an acceptable tag.
+2. **At the memory.** Next to the heap is one bit per cell that says whether
+   the cell is secure. It is written when a cell is created, by `scons`,
+   `cons` or the collector moving it, and at no other time. Every other
+   request from the normal world is checked against it, in front of the
+   caches. A request for a secure cell is dropped there and the processor
+   faults.
+
+A program can be handed a secure pointer. It is then a sealed box: proof
+that the kernel gave it something, which can be stored, passed on and
+compared, and which the kernel recognises when it comes back. A program
+cannot make one, so the kernel can trust that any SCONS pointer it receives
+is one of its own.
+
+The collector moves both kinds of cell. It is hardware and belongs to
+neither world. It keeps each pointer's tag and marks the cell's new
+location to match.
+
+### Secure code
+
+Code below `seclimit` runs only in the secure world, and code from
+`seclimit` up only in the normal world. The check is made on every
+instruction, so it does not matter how the program counter got there: a
+jump, a call, a return, or a code pointer. A program cannot run kernel code
+with its own privileges looking for something useful, and the kernel cannot
+be talked into jumping to a program's code with the kernel's privileges.
+
+### The timer
+
+`timer` counts instructions the normal world completes, and interrupts
+between two instructions when it reaches zero. It counts instructions and
+not clock cycles on purpose: a cache miss or a collection takes time but
+does not change which instruction a program is stopped at, so a system of
+several programs behaves identically whatever the memory system is doing.
+The tests rely on this.
+
+### Memory for the kernel
+
+Two things let a kernel survive a program that fills the heap.
+
+`reserve` keeps that many words back. In the normal world `cons` reports the
+heap full while they are still free, so the out-of-memory fault arrives with
+room for the kernel to handle it.
+
+`ulive` tells the kernel how much a program holds. The collector visits the
+normal world's registers first and counts what it copies before turning to
+anything else. To weigh a program that is not running, a kernel puts its
+saved registers in place with `setu`, executes `gc`, and reads the count.
+
+### What this does not do
+
+- Nothing is encrypted, measured or attested. The code ROM is trusted as
+  it is.
+- The caches are shared by both worlds and by all programs, and a program
+  can time its own memory accesses. Nothing here addresses side channels.
+- Programs share one heap. They are kept apart by the fact that pointers
+  cannot be forged, not by separate memory: a program can reach exactly the
+  cells it made or was given. A message passes a pointer, so sender and
+  receiver then share those cells.
+- There is one secure world and one kernel in it. The kernel is not
+  protected from itself.
+
 ## Verification
 
 `make test` runs every program in `tests/` through Icarus Verilog. Each program
 states its expected outcome in `; expect:` comments.
 
 The testbench also checks a heap invariant at the end of every collection:
-every CONS word in a register or in the live heap must point to an even
-address inside the live part of the active space, and no FWD word may remain.
+every CONS or SCONS word in a register of either world, in `kstate` or in
+the live heap must point to an even address inside the live part of the
+active space, no FWD word may remain, and the memory's record of whether the
+cell is secure must agree with the pointer's tag.
 
 The tests were checked against deliberately broken versions of the design
 (a collector that ignores forwarding words, skips the scan phase, or forwards
@@ -314,5 +472,49 @@ that skip their latency. The two that pass change only timing, by amounts
 no test pins down: fetching the old line before a whole-line write, and
 predicting across the two halves of the heap.
 
-Not yet covered: random testing at the instruction level (the fuzzer only
-produces what the compiler emits), and formal proof.
+### Two worlds and the kernel
+
+The protection rules are tested at three levels.
+
+**The hardware alone.** Seventeen assembly tests each play a small kernel and
+a program against each other: every way to open a secure cell, every
+privileged instruction, every way into kernel code, the timer, the reserve,
+the collector's count, and the collector's roots in both worlds. `prot_cell`
+runs three times, with both checks on secure memory and with each one alone,
+to show that either is enough by itself. `prot_cell_off` runs it with
+neither, and expects the secret to be read: a test of the tests.
+
+**The testbench.** Independently of what any program observes, the
+testbench counts every request from the normal world that reaches a secure
+cell. Any test fails if that count is not zero. At the end of each
+collection it also checks that every cell's secure bit agrees with the tag
+of every pointer to it.
+
+**Whole systems.** `tests/os/` has eleven: honest programs, hostile ones in
+assembly, forged boxes, stolen boxes, a program that fills the heap, and one
+that fills it and then waits. Like every other test they run five times,
+with the ideal heap and four cache configurations, and must come out the
+same each time, console output included.
+
+`tools/fuzz_os.py` checks the one property that is hard to test by hand:
+that being interrupted changes nothing. It takes three random programs,
+runs them as processes with a time slice chosen at random from 1 to 400
+instructions, and requires each to end with exactly the value the reference
+interpreter computes for it alone. One program in five is given a faulting
+last line, and must be ended for that fault without disturbing the others.
+
+These tests were checked against 47 deliberately broken versions: 39 of the
+hardware and 8 of the kernel. 45 fail at least one test. Among them: either
+check on secure memory removed; a privileged instruction left unchecked;
+either world allowed to run the other's code; registers shared between the
+worlds; a timer that counts cycles; a collector that forgets a root, drops
+the secure tag, or miscounts; a kernel that opens anyone's box, trusts a
+forged one, or ends the wrong program when memory runs out. The two that
+pass do not change what the machine does: one writes a bit that the next
+cycle overwrites, the other removes a condition that is always true.
+
+### Not covered
+
+Random testing at the instruction level (the fuzzers only produce what the
+compiler emits), random hostile programs, and formal proof. Nothing here
+tests for information leaking through timing.

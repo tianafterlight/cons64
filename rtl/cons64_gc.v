@@ -1,11 +1,20 @@
 // cons64 heap manager and hardware garbage collector.
 //
 // The heap is two semispaces. Allocation is a bump pointer. When the active
-// space fills, this FSM copies everything reachable from the 16 registers
-// into the other space (Cheney's algorithm) and the old space is free again.
+// space fills, this FSM copies everything reachable from the registers of
+// both worlds, and from the kernel's root pointer, into the other space (Cheney's algorithm) and the old space is free again.
 //
 // Because every word is tagged, the collector knows exactly which words are
 // pointers: there is no stack map, no conservative scanning.
+//
+// A pointer keeps its tag when its cell moves, so a secure cell stays secure
+// and a normal cell stays normal. The collector is hardware and belongs to
+// neither world: it is the one thing that may touch both kinds of cell.
+//
+// The normal world's registers are traced first, and everything reachable
+// from them is copied before any other root is looked at. The number of
+// cells that took is `ulive`: how much the running program holds. A kernel
+// can use it to tell which program is filling the heap.
 //
 // LINEARIZE=1 adds cdr-chasing: after copying a cell the collector
 // immediately copies the cell its cdr points to, so the cells of a list end
@@ -26,6 +35,9 @@ module cons64_gc #(
     // allocator
     output wire [AW-1:0] alloc_ptr,
     output wire          alloc_full,
+    output wire          alloc_low,     // fewer than `reserve` words are free
+    output reg  [AW-1:0] ulive,         // see above; in cells
+    input  wire [AW-1:0] reserve,
     input  wire          alloc_bump,
     // heap memory, one port; see the core for the stall rule
     input  wire          stall,
@@ -34,8 +46,10 @@ module cons64_gc #(
     output reg           mem_we,
     output reg  [63:0]   mem_wdata,
     input  wire [63:0]   mem_rdata,
-    // root registers
-    output wire [3:0]    root_idx,
+    output reg           mem_alloc,     // this write creates a cell
+    output wire          mem_sec,       // ... and the cell is secure
+    // roots: 32 registers, then the kernel's root pointer
+    output wire [5:0]    root_idx,
     input  wire [63:0]   root_rdata,
     output reg           root_we,
     output reg  [63:0]   root_wdata,
@@ -63,8 +77,9 @@ module cons64_gc #(
     reg          space;        // which half is being allocated into
     reg [AW-1:0] free_off;     // 0 .. 2^(AW-1), offset within the space
     reg [AW-1:0] scan_off;
-    reg [4:0]    root_i;
+    reg [5:0]    root_i;
     reg          phase;        // 0 = forwarding roots, 1 = scanning to-space
+    reg          second;       // 0 = the normal world's part, 1 = everything else
     reg [63:0]   cur;          // word being forwarded
     reg          dest_is_reg;  // where the forwarded word is written back
     reg [AW-1:0] dest_addr;
@@ -78,13 +93,17 @@ module cons64_gc #(
     wire [AW-1:0] cur_addr  = cur[AW-1:0];
 
     // A word needs forwarding only if it points into the space being vacated.
-    wire cur_in_from = (cur[63:60] == `TAG_CONS) && (cur[AW-1] != space);
+    wire cur_is_ptr  = (cur[63:60] == `TAG_CONS) || (cur[63:60] == `TAG_SCONS);
+    wire cur_in_from = cur_is_ptr && (cur[AW-1] != space);
+    localparam [AW:0] HALF = {2'b01, {(AW-1){1'b0}}};
 
     assign alloc_ptr  = free_addr;
     assign alloc_full = free_off[AW-1];
+    assign alloc_low  = ({1'b0, free_off} + {1'b0, reserve}) >= HALF;
+    assign mem_sec    = (cur[63:60] == `TAG_SCONS);
     assign busy       = (state != G_IDLE);
     assign done       = (state == G_DONE);
-    assign root_idx   = root_i[3:0];
+    assign root_idx   = root_i;
 
     always @* begin
         mem_addr   = {AW{1'b0}};
@@ -93,6 +112,7 @@ module cons64_gc #(
         mem_wdata  = 64'd0;
         root_we    = 1'b0;
         root_wdata = 64'd0;
+        mem_alloc  = 1'b0;
         case (state)
         // read the old car, if this word points into the space being vacated
         G_FWD:   begin mem_re = cur_in_from; mem_addr = cur_addr; end
@@ -101,8 +121,14 @@ module cons64_gc #(
             mem_re   = (mem_rdata[63:60] != `TAG_FWD);
             mem_addr = cur_addr | A_ONE;
         end
-        G_COPY1: begin mem_we = 1'b1; mem_addr = free_addr;        mem_wdata = car_v; end
-        G_COPY2: begin mem_we = 1'b1; mem_addr = free_addr | A_ONE; mem_wdata = cdr_v; end
+        G_COPY1: begin
+            mem_we = 1'b1; mem_alloc = 1'b1;
+            mem_addr = free_addr; mem_wdata = car_v;
+        end
+        G_COPY2: begin
+            mem_we = 1'b1; mem_alloc = 1'b1;
+            mem_addr = free_addr | A_ONE; mem_wdata = cdr_v;
+        end
         G_COPY3: begin                            // leave a forwarding word behind
             mem_we = 1'b1; mem_addr = cur_addr;
             mem_wdata = {`TAG_FWD, {(60-AW){1'b0}}, free_addr};
@@ -125,8 +151,10 @@ module cons64_gc #(
             space        <= 1'b0;
             free_off     <= {AW{1'b0}};
             scan_off     <= {AW{1'b0}};
-            root_i       <= 5'd0;
+            root_i       <= 6'd0;
             phase        <= 1'b0;
+            second       <= 1'b0;
+            ulive        <= {AW{1'b0}};
             cur          <= 64'd0;
             dest_is_reg  <= 1'b0;
             dest_addr    <= {AW{1'b0}};
@@ -144,8 +172,9 @@ module cons64_gc #(
                     space    <= ~space;          // flip
                     free_off <= {AW{1'b0}};
                     scan_off <= {AW{1'b0}};
-                    root_i   <= 5'd0;
+                    root_i   <= 6'd16;       // the normal world's registers first
                     phase    <= 1'b0;
+                    second   <= 1'b0;
                     gc_count <= gc_count + 1'b1;
                     state    <= G_ROOT;
                 end else if (alloc_bump) begin
@@ -153,8 +182,10 @@ module cons64_gc #(
                 end
             end
 
+            // Roots are visited in the order 16..31, then, after a scan,
+            // 0..15 and 32.
             G_ROOT: begin
-                if (root_i == 5'd16) begin
+                if (root_i == (second ? 6'd33 : 6'd32)) begin
                     phase <= 1'b1;
                     state <= G_SCAN;
                 end else begin
@@ -172,7 +203,7 @@ module cons64_gc #(
             G_FWD2: begin
                 if (mem_rdata[63:60] == `TAG_FWD) begin
                     // already moved: just redirect the pointer
-                    res   <= {`TAG_CONS, mem_rdata[59:0]};
+                    res   <= {cur[63:60], mem_rdata[59:0]};
                     state <= G_WRDEST;
                 end else begin
                     car_v <= mem_rdata;
@@ -188,7 +219,7 @@ module cons64_gc #(
             G_COPY2: state <= G_COPY3;
 
             G_COPY3: begin
-                res          <= {`TAG_CONS, {(60-AW){1'b0}}, free_addr};
+                res          <= {cur[63:60], {(60-AW){1'b0}}, free_addr};
                 new_addr     <= free_addr;
                 free_off     <= free_off + A_TWO;
                 copied       <= 1'b1;
@@ -210,7 +241,7 @@ module cons64_gc #(
 
             G_NEXT: begin
                 if (phase == 1'b0) begin
-                    root_i <= root_i + 1'b1;
+                    root_i <= (second && root_i == 6'd15) ? 6'd32 : root_i + 1'b1;
                     state  <= G_ROOT;
                 end else begin
                     scan_off <= scan_off + 1'b1;
@@ -218,7 +249,21 @@ module cons64_gc #(
                 end
             end
 
-            G_SCAN: state <= (scan_off == free_off) ? G_DONE : G_SCAN2;
+            G_SCAN: begin
+                if (scan_off != free_off) begin
+                    state <= G_SCAN2;
+                end else if (!second) begin
+                    // Everything the normal world's registers reach has
+                    // been copied. Now the rest.
+                    ulive  <= {1'b0, free_off[AW-1:1]};
+                    second <= 1'b1;
+                    phase  <= 1'b0;
+                    root_i <= 6'd0;
+                    state  <= G_ROOT;
+                end else begin
+                    state <= G_DONE;
+                end
+            end
 
             G_SCAN2: begin
                 cur         <= mem_rdata;
