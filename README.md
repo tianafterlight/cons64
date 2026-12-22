@@ -44,6 +44,19 @@ protected kernel memory, with no input devices or storage.
 | Garbage collection pauses the program | Collection is a hardware state machine, but it still stops the processor while it runs | Not yet |
 | Single processor | Single processor | Not started |
 
+## Architecture
+
+![cons64 system and hardware architecture](docs/architecture.svg)
+
+- **Tagged words and unforgeable pointers.** Every register and heap word is 64 bits: a 4-bit tag (`[63:60]`) and a 60-bit payload (`[59:0]`). Tag checks run alongside execution in `cons64_core`. Arithmetic accepts only `FIXNUM`s, indirect jumps (`jr`) accept only `CODE`-tagged words, and only `cons` and `scons` produce heap pointers.
+- **Two-stage core and two worlds (`rtl/cons64_core.v`).** The synchronous 16K × 32-bit code ROM's output register (`rom_q`) separates fetch from execute, retiring register operations in one cycle when the pipeline is full. The processor runs in either the **secure world** (`ns=0`, code below `seclimit`, `regs[0..15]`) or the **normal world** (`ns=1`, code from `seclimit` up, `regs[16..31]`). Normal-world `svc` calls, faults, and deterministic instruction-count `timer` expirations enter the secure world at `VECTOR` (`0x0001`); `eret` returns via `epc`.
+- **Dual hardware checks on secure cells (`rtl/cons64_core.v`, `rtl/cons64_top.v`).** Kernel allocations (`scons`) create `SCONS`-tagged pointers and set a per-cell bit in `sec_map`. Normal-world programs may hold, pass, and compare `SCONS` pointers (used as unforgeable sealed boxes), but dereferencing one is blocked twice independently: by the core's tag check and by the `sec_map` gate in front of the caches.
+- **Hardware copying collector with `cdr`-chasing (`rtl/cons64_gc.v`).** The 2<sup>`AW`</sup>-word heap is split into two semispaces with a bump allocator. On collection, a 12-state hardware FSM traces normal-world registers `16..31` first (recording the process's live cell footprint in `ulive` so the kernel can identify and terminate the heaviest process on OOM, cushioned by `reserve`), then traces secure registers `0..15` and `kstate`. With `LINEARIZE=1`, copying a cell immediately chases its `cdr`, packing list spines into consecutive addresses.
+- **Three-level cache and stride predictor (`rtl/cons64_memsys.v`, `rtl/cons64_cache.v`, `rtl/cons64_stride.v`).** Three write-back set-associative caches (8-word / 4-cell lines) sit in front of heap RAM and freeze the core, collector, and `rom_q` via `stall` on an L1 miss. The stride predictor tracks 16 PC-indexed `CAR`/`CDR` streams, a unified program `CONS` write stream, and four GC semispace streams, prefetching `PF_DIST` steps ahead into L1 on idle cycles once `cdr`-chasing has linearized lists.
+- **Toolchain, Lisp OS, and verification (`os/`, `tools/`, `tb/`).** `tools/lispc.py` compiles bare programs, user processes (`--user`), and the 111-line Lisp kernel (`--kernel`, where every cell and stack frame uses `scons`); `tools/osbuild.py` and `tools/asm.py` link them into one ROM image. Every test and fuzzer run compares cached hardware execution against an ideal one-cycle heap (`CACHE=0`) and the reference interpreter (`tools/lispi.py`) while verifying post-GC heap invariants and zero normal-world secure-cell leaks.
+
+Full details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/OS.md](docs/OS.md), and [docs/LISP.md](docs/LISP.md).
+
 ## Try it
 
 You need Icarus Verilog and Python 3. Verilator is optional, for linting.
@@ -222,6 +235,7 @@ ratios between real cache levels.
 | `tools/bench_cache.py` | List-walk measurement across memory layouts and cache settings |
 | `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds |
+| `docs/architecture.svg` | Full hardware, memory hierarchy, dual-world and toolchain architecture diagram |
 | `docs/OS.md` | The kernel: system calls, sealed boxes, scheduling, limits |
 | `docs/LISP.md` | The Lisp dialect and how it is compiled |
 
