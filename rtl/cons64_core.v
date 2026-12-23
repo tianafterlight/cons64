@@ -12,6 +12,12 @@
 // always at the fixed address VECTOR, with the reason in the CAUSE special
 // register and the place to resume in EPC. A fault in the secure world
 // stops the machine, as every fault did before there were two worlds.
+//
+// The collector can work while the program runs (see cons64_gc.v). The
+// core's part in that is the read barrier: a pointer loaded from memory that
+// still points into the old half of the heap is not put in a register. The
+// core hands it to the collector and waits for the pointer to the moved
+// cell. Registers therefore only ever hold pointers into the new half.
 `include "cons64_defs.vh"
 
 module cons64_core #(
@@ -28,9 +34,10 @@ module cons64_core #(
     // code ROM, synchronous read
     output wire [PCW-1:0] rom_addr,
     input  wire [31:0]    rom_q,
-    // heap memory, one port. Read data arrives the cycle after the request
-    // is accepted. While `stall` is high the request has not been accepted:
-    // the whole core holds still and keeps asking.
+    // heap memory, one port, shared with the collector. Read data arrives
+    // the cycle after the request is accepted. While `stall` is high the
+    // request has not been accepted: the whole core holds still and keeps
+    // asking.
     input  wire           stall,
     output reg  [AW-1:0]  mem_addr,
     output reg            mem_re,
@@ -49,7 +56,18 @@ module cons64_core #(
     output reg            alloc_bump,
     // collector control
     output reg            gc_start,
-    input  wire           gc_done,
+    output reg            gc_full,    // ... a collection that holds the core until it ends
+    input  wire           gc_idle,    // no collection is in progress
+    input  wire           gc_go,      // the core may run again
+    input  wire           gc_want,    // room is short: start a background collection
+    input  wire           gc_slow,    // allocating now would outrun the collector
+    input  wire           gc_space,   // which half of the heap is the new one
+    output wire           gc_waiting, // this cycle is spent waiting for the collector
+    // read barrier
+    output reg            bar_req,
+    output wire [63:0]    bar_word,
+    input  wire           bar_done,
+    input  wire [63:0]    bar_res,
     // collector access to the GC roots: both worlds' registers (0..31)
     // and the KSTATE special register (32)
     input  wire [5:0]     root_idx,
@@ -67,20 +85,28 @@ module cons64_core #(
     output wire           out_valid,
     output wire [63:0]    out_data
 );
-    localparam S_FETCH  = 3'd0,
-               S_EXEC   = 3'd1,
-               S_LOAD   = 3'd2,
-               S_CONS2  = 3'd3,
-               S_GCWAIT = 3'd4,
-               S_GCCHK  = 3'd5,
-               S_HALT   = 3'd6,
-               S_TRAP   = 3'd7;
+    localparam S_FETCH  = 4'd0,
+               S_EXEC   = 4'd1,
+               S_LOAD   = 4'd2,
+               S_CONS2  = 4'd3,
+               S_GCWAIT = 4'd4,   // waiting for a collection this instruction started
+               S_GCCHK  = 4'd5,
+               S_HALT   = 4'd6,
+               S_TRAP   = 4'd7,
+               S_BAR    = 4'd8,   // waiting for the collector to redirect a loaded pointer
+               S_GCIDLE = 4'd9;   // waiting for a background collection to end
+
+    // why this instruction started a collection
+    localparam W_ALLOC = 2'd0,    // no room for a cell
+               W_EXPL  = 2'd1,    // it is a GC instruction
+               W_BG    = 2'd2;    // room is getting short
 
     localparam [AW-1:0] A_ONE = {{(AW-1){1'b0}}, 1'b1};
 
-    reg [2:0]     state, nstate;
+    reg [3:0]     state, nstate;
     reg [PCW-1:0] pc;
-    reg           gc_explicit, gc_explicit_n;
+    reg [1:0]     gc_why, gc_why_n;
+    reg [63:0]    bar_hold;
 
     // Register file: 0..15 belong to the secure world, 16..31 to the normal
     // world. r0 of each is never written and always reads NIL.
@@ -131,6 +157,10 @@ module cons64_core #(
     // so the kernel always has room to deal with it.
     wire full_now = alloc_full || (ns && alloc_low);
     wire a_cell = (ta == `TAG_CONS) || ((ta == `TAG_SCONS) && sec_ok);
+    // The word just read is a pointer into the half being vacated.
+    wire load_old = ((mem_rdata[63:60] == `TAG_CONS) ||
+                     (mem_rdata[63:60] == `TAG_SCONS)) &&
+                    (mem_rdata[AW-1] != gc_space);
     wire d_cell = (td == `TAG_CONS) || ((td == `TAG_SCONS) && sec_ok);
 
     reg            rd_we;
@@ -146,6 +176,7 @@ module cons64_core #(
     reg [PCW-1:0]  kepc;
     reg            do_eret, do_out;
     reg            sp_we;      // write special register `rd` with va
+    reg            pacing;     // a CONS is waiting for the collector to catch up
 
     // Fetch the successor as the current instruction commits. Otherwise,
     // reread the current PC to hold rom_q through heap and collector stalls.
@@ -162,7 +193,10 @@ module cons64_core #(
         mem_wdata     = 64'd0;
         alloc_bump    = 1'b0;
         gc_start      = 1'b0;
-        gc_explicit_n = gc_explicit;
+        gc_full       = 1'b0;
+        gc_why_n      = gc_why;
+        bar_req       = 1'b0;
+        pacing        = 1'b0;
         pc_next       = pc_plus1;
         redirect      = 1'b0;
         fin           = 1'b0;
@@ -280,11 +314,23 @@ module cons64_core #(
             end
 
             // CONS and SCONS are the only ways to create a heap pointer.
+            // With no room, collect, and wait for it: a collection that is
+            // already running may be all that is needed. With room getting
+            // short, start a background collection and carry on.
             `OP_CONS, `OP_SCONS: begin
                 if (full_now) begin
+                    if (gc_idle) begin
+                        gc_start = 1'b1; gc_full = 1'b1;
+                        gc_why_n = W_ALLOC;
+                        nstate = S_GCWAIT;
+                    end else nstate = S_GCIDLE;
+                end else if (gc_want) begin
                     gc_start = 1'b1;
-                    gc_explicit_n = 1'b0;
+                    gc_why_n = W_BG;
                     nstate = S_GCWAIT;
+                end else if (gc_slow) begin
+                    // Let the collector catch up; ask again next cycle.
+                    pacing = 1'b1;
                 end else begin
                     mem_we = 1'b1; mem_addr = alloc_ptr; mem_wdata = va;
                     mem_alloc = 1'b1; mem_sec = is_scons;
@@ -370,17 +416,32 @@ module cons64_core #(
             end
 
             `OP_GC: begin
-                gc_start = 1'b1;
-                gc_explicit_n = 1'b1;
-                nstate = S_GCWAIT;
+                if (gc_idle) begin
+                    gc_start = 1'b1; gc_full = 1'b1;
+                    gc_why_n = W_EXPL;
+                    nstate = S_GCWAIT;
+                end else nstate = S_GCIDLE;
             end
 
             default: begin trap = 1'b1; trap_cause = `CAUSE_ILLEGAL; end
             endcase
         end
 
+        // The read barrier: a pointer into the old half of the heap goes
+        // to the collector first.
         S_LOAD: begin
-            rd_we = 1'b1; rd_wdata = mem_rdata; fin = 1'b1;
+            if (load_old) begin
+                bar_req = 1'b1; nstate = S_BAR;
+            end else begin
+                rd_we = 1'b1; rd_wdata = mem_rdata; fin = 1'b1;
+            end
+        end
+
+        S_BAR: begin
+            bar_req = 1'b1;
+            if (bar_done) begin
+                rd_we = 1'b1; rd_wdata = bar_res; fin = 1'b1;
+            end
         end
 
         S_CONS2: begin
@@ -392,12 +453,17 @@ module cons64_core #(
             fin = 1'b1;
         end
 
+        // The registers have changed, so anything but a GC instruction
+        // starts again from the top.
         S_GCWAIT: begin
-            if (gc_done) begin
-                if (gc_explicit) fin = 1'b1;
-                else nstate = S_GCCHK;
+            if (gc_go) begin
+                if (gc_why == W_EXPL)    fin = 1'b1;
+                else if (gc_why == W_BG) nstate = S_EXEC;
+                else                     nstate = S_GCCHK;
             end
         end
+
+        S_GCIDLE: if (gc_idle) nstate = S_EXEC;
 
         // After an allocation-triggered collection, retry the CONS, or trap
         // if the live data really does fill the heap.
@@ -427,7 +493,8 @@ module cons64_core #(
             state       <= S_FETCH;
             pc          <= {PCW{1'b0}};
             cause       <= `CAUSE_NONE;
-            gc_explicit <= 1'b0;
+            gc_why      <= W_ALLOC;
+            bar_hold    <= 64'd0;
             ns          <= 1'b0;
             epc         <= {PCW{1'b0}};
             ecause      <= `CAUSE_NONE;
@@ -439,7 +506,8 @@ module cons64_core #(
             for (i = 0; i < 32; i = i + 1) regs[i] <= `WORD_NIL;
         end else if (!stall) begin
             state       <= nstate;
-            gc_explicit <= gc_explicit_n;
+            gc_why      <= gc_why_n;
+            if (state == S_LOAD) bar_hold <= mem_rdata;
             if (kenter) begin
                 ns     <= 1'b0;
                 ecause <= kcause;
@@ -481,6 +549,9 @@ module cons64_core #(
     end
 
     assign root_rdata = root_idx[5] ? kstate : regs[root_idx[4:0]];
+    assign bar_word   = (state == S_LOAD) ? mem_rdata : bar_hold;
+    assign gc_waiting = (state == S_GCWAIT) || (state == S_GCIDLE) || (state == S_BAR) ||
+                        pacing;
     assign halted     = (state == S_HALT);
     assign trapped    = (state == S_TRAP);
     assign retire     = fin && !stall;

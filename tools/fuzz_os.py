@@ -50,7 +50,7 @@ def main():
     rng = random.Random(seed)
     os.makedirs(run_tests.BUILD, exist_ok=True)
     path = os.path.join(run_tests.BUILD, "fuzz.os")
-    ran = failed = skipped = entries = faults = 0
+    ran = failed = skipped = entries = faults = barriers = 0
     for n in range(count):
         programs, wants = [], []
         while len(programs) < PROGRAMS:
@@ -94,20 +94,33 @@ def main():
                 if got.get(i) != want:
                     problems.append("program %d: wanted %s, got %s"
                                     % (i, want, got.get(i)))
-        for key in ("inv_fail", "sec_fail", "undefined"):
+        for key in ("inv_fail", "ts_fail", "sec_fail", "undefined"):
             if res[key]:
                 problems.append("%s = %d" % (key, res[key]))
-        if n % 4 == 0 and not problems:
+        barriers += res["barriers"]
+        # Every other system is run again another way: behind caches, with
+        # a smaller heap and a background collection going on all the time,
+        # or with the collector that stops the processor. The processes
+        # must not be able to tell.
+        again = []
+        if n % 4 == 0:
             label, cfg = run_tests.CACHE_CONFIGS[(n // 4) % len(run_tests.CACHE_CONFIGS)]
-            res2, value2 = run_tests.simulate(path, dict(cfg, AW=13), "fuzz_os",
-                                              40 * MAX_CYCLES)
+            again.append(("with caches (%s)" % label, dict(cfg, AW=13)))
+        if n % 4 == 2:
+            again.append((("collecting all the time",
+                           {"AW": 13, "CACHE": 0, "GC_EAGER": 1}),
+                          ("collector stops the processor",
+                           {"AW": 13, "CACHE": 0, "CONCURRENT": 0}))[(n // 4) % 2])
+        for label, cfg in ([] if problems else again):
+            res2, value2 = run_tests.simulate(path, cfg, "fuzz_os", 40 * MAX_CYCLES)
+            barriers += res2["barriers"]
             same = all(res2[k] == res[k] for k in run_tests.SAME_KEYS)
             if value2 != value or not same or res2["console"] != res["console"]:
-                problems.append("with caches (%s): got %s, but %s without"
+                problems.append("%s: got %s, but %s in the first run"
                                 % (label, value2, value))
-            for key in ("inv_fail", "sec_fail", "undefined"):
+            for key in ("inv_fail", "ts_fail", "sec_fail", "undefined"):
                 if res2[key]:
-                    problems.append("with caches (%s): %s = %d" % (label, key, res2[key]))
+                    problems.append("%s: %s = %d" % (label, key, res2[key]))
         if problems:
             failed += 1
             keep = os.path.join(run_tests.BUILD, "fuzz_fail_%d_%d.os" % (seed, n))
@@ -122,6 +135,7 @@ def main():
     print("%d entries into the kernel in all; %d programs were expected to be "
           "ended for a fault; %d systems skipped"
           % (entries, faults, skipped))
+    print("the read barrier redirected %d loaded pointers" % barriers)
     sys.exit(1 if failed else 0)
 
 

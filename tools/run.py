@@ -7,7 +7,8 @@ A .os file is the kernel plus several programs; see docs/OS.md. What the
 programs write to the console is printed first, then how each one ended.
 
 Parameters are those of rtl/cons64_top.v, for example AW=12, LINEARIZE=1,
-CACHE=0 for the ideal one-cycle heap, or PREFETCH=0 for no stride predictor.
+CACHE=0 for the ideal one-cycle heap, PREFETCH=0 for no stride predictor, or
+CONCURRENT=0 for a collector that stops the processor whenever it runs.
 """
 import sys
 
@@ -37,8 +38,12 @@ def main():
         print("trap: %s" % run_tests.CAUSE_NAMES.get(res["cause"], res["cause"]))
     else:
         print(value)
-    print("; %d instructions, %d cycles, %d collections (%d cycles collecting)"
-          % (res["instrs"], res["cycles"], res["gc"], res["gc_cycles"]), file=sys.stderr)
+    print("; %d instructions, %d cycles, %d collections (%d in the background)"
+          % (res["instrs"], res["cycles"], res["gc"], res["gc_bg"]), file=sys.stderr)
+    if res["gc"]:
+        print("; the processor waited for the collector %d cycles in all, "
+              "at most %d at a time"
+              % (res["pause_total"], res["pause_max"]), file=sys.stderr)
     if res["kentries"]:
         print("; the normal world entered the kernel %d times" % res["kentries"],
               file=sys.stderr)

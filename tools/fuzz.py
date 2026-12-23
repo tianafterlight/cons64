@@ -3,11 +3,16 @@
 
 Generates random, well-typed Lisp programs and checks that the compiled
 program, run on the simulated processor, prints the same value as the
-reference interpreter (tools/lispi.py). Each program is run three times:
-with the default heap, with a small heap so that collections happen in the
-middle of compiled code, and with the small heap behind one of the cache
-configurations from run_tests.py. In the small heap, running out of memory
-is accepted, but the cached run has to end the same way as the uncached one.
+reference interpreter (tools/lispi.py). Each program is run with the default
+heap, with a small heap so that collections happen in the middle of compiled
+code, and with the small heap behind one of the cache configurations from
+run_tests.py. In the small heap, running out of memory is accepted, but the
+cached run has to end the same way as the uncached one.
+
+The collector normally works in the background. Two more runs vary that: the
+default heap with a background collection going on all the time, and the
+small heap with either that or the collector that stops the processor. All
+of them have to end the same way, running out of memory included.
 
 Usage: fuzz.py [count=200] [seed=1]
 """
@@ -294,6 +299,8 @@ def outcome(res, value):
         return "timeout"
     if res["inv_fail"]:
         return "heap invariant violated"
+    if res["ts_fail"]:
+        return "a register held a pointer into the old space"
     if res["trapped"]:
         return "trap: %s" % run_tests.CAUSE_NAMES.get(res["cause"], "?")
     return value
@@ -305,7 +312,7 @@ def main():
     rng = random.Random(seed)
     os.makedirs(run_tests.BUILD, exist_ok=True)
     path = os.path.join(run_tests.BUILD, "fuzz.lisp")
-    ran = skipped = failed = small_oom = collected = timeouts = 0
+    ran = skipped = failed = small_oom = collected = timeouts = barriers = 0
     for n in range(count):
         text = Gen(rng).program()
         try:
@@ -330,6 +337,7 @@ def main():
                                         "fuzz", MAX_CYCLES)
         got = outcome(res, value)
         collected += res["gc"] > 0
+        barriers += res["barriers"]
         if got == "timeout":
             timeouts += 1
         elif got == "trap: oom":
@@ -337,18 +345,34 @@ def main():
         elif got != want:
             problems.append("small heap: wanted %s, got %s" % (want, got))
         label, cfg = run_tests.CACHE_CONFIGS[n % len(run_tests.CACHE_CONFIGS)]
-        res2, value2 = run_tests.simulate(path, dict(cfg, AW=SMALL_AW), "fuzz",
-                                          40 * MAX_CYCLES)
+        other = [("collector stops the processor", {"CONCURRENT": 0}),
+                 ("collecting all the time", {"GC_EAGER": 1})][n % 2]
+        if (n // 4) % 2:
+            cfg = dict(cfg, GC_EAGER=1)
+            label += ", collecting all the time"
+        for where, params in (
+                ("small heap with caches (%s)" % label, dict(cfg, AW=SMALL_AW)),
+                ("small heap, " + other[0], dict(other[1], AW=SMALL_AW, CACHE=0))):
+            res2, value2 = run_tests.simulate(path, params, "fuzz", 40 * MAX_CYCLES)
+            got2 = outcome(res2, value2)
+            barriers += res2["barriers"]
+            if got2 == "timeout":
+                timeouts += 1
+            elif got != "timeout":
+                same = all(res2[k] == res[k] for k in run_tests.SAME_KEYS)
+                if got2 != got or not same:
+                    problems.append("%s: got %s, but %s in the plain small heap%s"
+                                    % (where, got2, got,
+                                       "" if same else "; counters differ"))
+        res2, value2 = run_tests.simulate(path, {"CACHE": 0, "GC_EAGER": 1}, "fuzz",
+                                          4 * MAX_CYCLES)
         got2 = outcome(res2, value2)
+        barriers += res2["barriers"]
         if got2 == "timeout":
             timeouts += 1
-        elif got != "timeout":
-            same = all(res2[k] == res[k] for k in run_tests.SAME_KEYS)
-            if got2 != got or not same:
-                problems.append("small heap with caches (%s): got %s, but %s "
-                                "without caches%s"
-                                % (label, got2, got,
-                                   "" if same else "; counters differ"))
+        elif got2 != want:
+            problems.append("default heap, collecting all the time: wanted %s, "
+                            "got %s" % (want, got2))
         if problems:
             failed += 1
             keep = os.path.join(run_tests.BUILD, "fuzz_fail_%d_%d.lisp" % (seed, n))
@@ -361,6 +385,7 @@ def main():
     print("%d skipped by the generator, %d simulator timeouts; in the small heap "
           "%d collected at least once and %d ran out of memory"
           % (skipped, timeouts, collected, small_oom))
+    print("the read barrier redirected %d loaded pointers" % barriers)
     sys.exit(1 if failed else 0)
 
 

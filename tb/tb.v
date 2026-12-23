@@ -6,6 +6,9 @@
 module tb;
     parameter AW        = 12;
     parameter LINEARIZE = 1;
+    parameter CONCURRENT = 1;
+    parameter GC_EAGER   = 0;
+    parameter START_SHIFT = 2;
     parameter CACHE      = 1;
     parameter PREFETCH   = 1;
     parameter LINE_WORDS = 8;
@@ -29,11 +32,12 @@ module tb;
     wire [31:0] gc_count, cells_copied;
     wire [31:0] l1_acc, l1_miss, l2_acc, l2_miss, l3_acc, l3_miss;
     wire [31:0] pf_issued, pf_used;
-    wire        out_valid, world_ns;
+    wire        out_valid, world_ns, gc_pause, gc_done;
     wire [63:0] out_data;
 
     cons64_top #(
         .AW(AW), .PCW(PCW), .LINEARIZE(LINEARIZE), .SEC_CHECK(SEC_CHECK),
+        .CONCURRENT(CONCURRENT), .GC_EAGER(GC_EAGER), .START_SHIFT(START_SHIFT),
         .CACHE(CACHE), .PREFETCH(PREFETCH), .LINE_WORDS(LINE_WORDS),
         .L1_SETS(L1_SETS), .L1_WAYS(L1_WAYS),
         .L2_SETS(L2_SETS), .L2_WAYS(L2_WAYS), .L2_LAT(L2_LAT),
@@ -42,7 +46,8 @@ module tb;
     ) dut (
         .clk(clk), .rst(rst),
         .halted(halted), .trapped(trapped), .cause(cause), .retire(retire),
-        .gc_count(gc_count), .cells_copied(cells_copied),
+        .gc_count(gc_count), .cells_copied(cells_copied), .gc_pause(gc_pause),
+        .gc_done(gc_done),
         .l1_acc(l1_acc), .l1_miss(l1_miss),
         .l2_acc(l2_acc), .l2_miss(l2_miss),
         .l3_acc(l3_acc), .l3_miss(l3_miss),
@@ -78,6 +83,18 @@ module tb;
     end
     endgenerate
 
+    // Where a cell is now. While a collection is running in the background,
+    // words in the heap may still point at a cell's old place; if the cell
+    // has been moved, its old first word says where to.
+    function [AW-1:0] at;
+        input [63:0] w;
+        reg [63:0] h;
+        begin
+            h  = pk.peek(w[AW-1:0]);
+            at = (h[63:60] == `TAG_FWD) ? h[AW-1:0] : w[AW-1:0];
+        end
+    endfunction
+
     always #5 clk = ~clk;
 
     reg [8*512-1:0] hexfile;
@@ -110,7 +127,7 @@ module tb;
         begin
             cells = 0; adj = 0; w = start; guard = 0;
             while (is_ptr(w) && guard < 100000) begin
-                nxt   = pk.peek(w[AW-1:0] | 1);
+                nxt   = pk.peek(at(w) | 1);
                 cells = cells + 1;
                 if (is_ptr(nxt) && nxt[AW-1:0] == w[AW-1:0] + 2)
                     adj = adj + 1;
@@ -125,8 +142,14 @@ module tb;
     // the live part of the heap must point at a whole cell inside the live
     // part of the current space, no forwarding word may survive, and the
     // memory's record of which cells are secure must agree with the pointer.
+    // The live part is the copies at the bottom of the space and the cells
+    // the program created during the collection at the top.
     integer inv_fail = 0;
     integer k;
+    function in_live;
+        input [AW-1:0] off;
+        in_live = (off < dut.gc.free_off) || (off >= dut.gc.atop_off);
+    endfunction
     task check_word;
         input [63:0] w;
         begin
@@ -134,7 +157,7 @@ module tb;
             else if (is_ptr(w)) begin
                 if (w[59:AW] != 0 || w[0] != 1'b0 ||
                     w[AW-1] != dut.gc.space ||
-                    {1'b0, w[AW-2:0]} >= dut.gc.free_off)
+                    !in_live({1'b0, w[AW-2:0]}))
                     inv_fail = inv_fail + 1;
                 else if (dut.sec_map[w[AW-1:1]] !== (w[63:60] == `TAG_SCONS))
                     inv_fail = inv_fail + 1;
@@ -146,8 +169,64 @@ module tb;
         if (!rst && dut.gc_done) begin
             for (k = 0; k < 32; k = k + 1) check_word(dut.core.regs[k]);
             check_word(dut.core.kstate);
-            for (k = 0; k < dut.gc.free_off; k = k + 1)
-                check_word(pk.peek({dut.gc.space, k[AW-2:0]}));
+            for (k = 0; k < (1 << (AW-1)); k = k + 1)
+                if (in_live(k[AW-1:0]))
+                    check_word(pk.peek({dut.gc.space, k[AW-2:0]}));
+        end
+    end
+
+    // The rule a background collection depends on, checked as every
+    // instruction completes: no register of either world, and not the
+    // kernel's root pointer, holds a pointer into the half being vacated.
+    integer ts_fail = 0;
+    integer q;
+    function stale;
+        input [63:0] w;
+        stale = is_ptr(w) && (w[AW-1] != dut.gc.space);
+    endfunction
+    always @(posedge clk) begin
+        if (!rst && retire) begin
+            for (q = 0; q < 32; q = q + 1)
+                if (stale(dut.core.regs[q])) ts_fail = ts_fail + 1;
+            if (stale(dut.core.kstate)) ts_fail = ts_fail + 1;
+        end
+    end
+
+    // How the collector's work shows up for the program: the cycles the
+    // processor spent waiting for it, the longest unbroken wait, how often
+    // the read barrier was used, and how often the program ran out of its
+    // share of the heap and had to wait for a background collection to end.
+    integer pause_total = 0;
+    integer pause_max   = 0;
+    integer pause_run   = 0;
+    integer barriers    = 0;
+    integer gc_waits    = 0;
+    integer gc_bg       = 0;
+    // The waiting, by cause: a full collection; the roots of a background
+    // one; the read barrier; the end of a background collection after the
+    // program used up its share; a step in progress on the memory port.
+    integer p_full = 0, p_roots = 0, p_bar = 0, p_wall = 0, p_port = 0, p_pace = 0;
+    reg     was_bar     = 1'b0;
+    reg     was_idlew   = 1'b0;
+    always @(posedge clk) begin
+        if (!rst && !halted && !trapped) begin
+            if (gc_pause) begin
+                pause_total = pause_total + 1;
+                pause_run   = pause_run + 1;
+                if (pause_run > pause_max) pause_max = pause_run;
+            end else pause_run = 0;
+            if (dut.core.state == 4'd4) begin
+                if (dut.gc.full) p_full = p_full + 1; else p_roots = p_roots + 1;
+            end
+            else if (dut.core.state == 4'd8) p_bar  = p_bar + 1;
+            else if (dut.core.state == 4'd9) p_wall = p_wall + 1;
+            else if (dut.core.pacing)        p_pace = p_pace + 1;
+            else if (gc_pause)               p_port = p_port + 1;
+            if (dut.core.state == 4'd8 && !was_bar)   barriers = barriers + 1;
+            if (dut.core.state == 4'd9 && !was_idlew) gc_waits = gc_waits + 1;
+            was_bar   = (dut.core.state == 4'd8);
+            was_idlew = (dut.core.state == 4'd9);
+            if (dut.gc_start && !dut.gc_full) gc_bg = gc_bg + 1;
         end
     end
 
@@ -159,8 +238,8 @@ module tb;
     reg     was_ns   = 1'b0;
     always @(posedge clk) begin
         if (!rst) begin
-            if (world_ns && !dut.gc_busy && (dut.m_re || dut.m_we) &&
-                !dut.m_alloc && !dut.stall && dut.sec_map[dut.m_addr[AW-1:1]] === 1'b1)
+            if (world_ns && dut.c_own && (dut.m_re || dut.m_we) &&
+                !dut.m_alloc && !dut.mem_stall && dut.sec_map[dut.m_addr[AW-1:1]] === 1'b1)
                 sec_fail = sec_fail + 1;
             if (was_ns && !world_ns) kentries = kentries + 1;
             was_ns = world_ns;
@@ -202,8 +281,8 @@ module tb;
                     while (opens(cur) && n < 1000 && print_budget > 0) begin
                         print_budget = print_budget - 1;
                         if (n > 0) $write(" ");
-                        print_val(pk.peek(cur[AW-1:0]), depth + 1);
-                        cur = pk.peek(cur[AW-1:0] | 1);
+                        print_val(pk.peek(at(cur)), depth + 1);
+                        cur = pk.peek(at(cur) | 1);
                         n = n + 1;
                     end
                     if (opens(cur)) $write(" ...");
@@ -234,14 +313,23 @@ module tb;
     integer c1, a1, c2, a2;
     reg [63:0] r1, r2;
     reg timeout;
+    integer drain = 0;
+    reg     stopped = 1'b0;
 
+    // The program's cycles are counted until it stops. A collection still
+    // running in the background then is left to finish first, so the heap
+    // that gets printed and checked is a settled one.
     always @(posedge clk) begin
         if (!rst) begin
-            cycles = cycles + 1;
-            if (retire)  instrs    = instrs + 1;
-            if (dut.gc_busy) gc_cycles = gc_cycles + 1;
-            timeout = (cycles >= maxcycles);
-            if (halted || trapped || timeout) begin
+            if (stopped) drain = drain + 1;
+            else begin
+                cycles = cycles + 1;
+                if (retire)  instrs    = instrs + 1;
+                if (!dut.gc_idle) gc_cycles = gc_cycles + 1;
+            end
+            stopped = halted || trapped;
+            timeout = (cycles >= maxcycles) || (drain >= maxcycles);
+            if (((halted || trapped) && dut.gc_idle) || timeout) begin
                 r1 = dut.core.regs[1];
                 r2 = dut.core.regs[2];
                 walk(r1, c1, a1);
@@ -251,11 +339,13 @@ module tb;
                 print_secure = 1'b1;
                 print_val(r1, 0);
                 $write("\n");
-                $display("RESULT halted=%0d trapped=%0d cause=%0d timeout=%0d r1_tag=%0d r1_val=%0d r2_tag=%0d r2_val=%0d gc=%0d copied=%0d cycles=%0d instrs=%0d gc_cycles=%0d r1_cells=%0d r1_adj=%0d r2_cells=%0d r2_adj=%0d inv_fail=%0d sec_fail=%0d kentries=%0d outs=%0d l1_acc=%0d l1_miss=%0d l2_acc=%0d l2_miss=%0d l3_acc=%0d l3_miss=%0d pf=%0d pf_used=%0d",
+                $display("RESULT halted=%0d trapped=%0d cause=%0d timeout=%0d r1_tag=%0d r1_val=%0d r2_tag=%0d r2_val=%0d gc=%0d copied=%0d cycles=%0d instrs=%0d gc_cycles=%0d r1_cells=%0d r1_adj=%0d r2_cells=%0d r2_adj=%0d inv_fail=%0d ts_fail=%0d sec_fail=%0d kentries=%0d outs=%0d gc_bg=%0d barriers=%0d gc_waits=%0d pause_max=%0d pause_total=%0d p_full=%0d p_roots=%0d p_bar=%0d p_wall=%0d p_pace=%0d p_port=%0d l1_acc=%0d l1_miss=%0d l2_acc=%0d l2_miss=%0d l3_acc=%0d l3_miss=%0d pf=%0d pf_used=%0d",
                     halted, trapped, cause, timeout,
                     r1[63:60], $signed(r1[59:0]), r2[63:60], $signed(r2[59:0]),
                     gc_count, cells_copied, cycles, instrs, gc_cycles,
-                    c1, a1, c2, a2, inv_fail, sec_fail, kentries, outs,
+                    c1, a1, c2, a2, inv_fail, ts_fail, sec_fail, kentries, outs,
+                    gc_bg, barriers, gc_waits, pause_max, pause_total,
+                    p_full, p_roots, p_bar, p_wall, p_pace, p_port,
                     l1_acc, l1_miss, l2_acc, l2_miss, l3_acc, l3_miss,
                     pf_issued, pf_used);
                 $finish;

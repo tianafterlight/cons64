@@ -121,16 +121,24 @@ anything it is about to open.
 
 ## What it costs
 
-Measured in simulation, with three programs that only compute:
+Measured in simulation. The switch is measured with three programs that
+only compute, the system call with one program and the timer off:
 
 | | Instructions in the kernel | Clock cycles, ideal heap | Clock cycles, caches as shipped |
 |---|---|---|---|
-| Timer interrupt and switch to the next program | 243 | about 450 | about 1,320 |
-| `(getpid)`, over an ordinary function call | 66 | about 98 | about 151 |
+| Timer interrupt and switch to the next program | 243 | about 420 | about 1,350 |
+| `(getpid)`, over an ordinary function call | 66 | about 95 | about 183 |
 
 The cycle counts include the collections the kernel's own allocation
 causes. A switch is expensive because a saved register costs a cell, like
 everything else on this machine.
+
+Those collections now run in the background, and the kernel is no more
+exempt from waiting for the collector than a program is. In the switch
+measurement the longest the processor was held at one time was 74 cycles
+with the ideal heap and about 350 behind the caches. With the collector
+that stops the processor (`CONCURRENT=0`) it was 898 and 3,806, for much
+the same totals: about 440 and 1,330 cycles per switch.
 
 ## Limits
 
@@ -142,6 +150,7 @@ everything else on this machine.
 - `recv` does not wait. A program that wants a message loops on `(yield)`.
 - Memory is shared and unmetered until it runs out. A message shares the
   cells it points to between sender and receiver.
-- The out-of-memory decision costs one full collection per process.
+- The out-of-memory decision costs one full collection per process, and
+  each of those stops the processor.
 - The kernel is checked by tests and by random testing, not proved. See the
   Verification section of [ARCHITECTURE.md](ARCHITECTURE.md#verification).
