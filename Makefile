@@ -20,6 +20,8 @@ lint:
 		rtl/cons64_memsys.v rtl/cons64_cache.v rtl/cons64_stride.v
 	verilator --lint-only -Wall -Irtl -GCACHE=0 --top-module cons64_top rtl/cons64_top.v \
 		rtl/cons64_core.v rtl/cons64_gc.v rtl/cons64_memsys.v rtl/cons64_cache.v rtl/cons64_stride.v
+	verilator --lint-only -Wall -Irtl -GCONCURRENT=0 --top-module cons64_top rtl/cons64_top.v \
+		rtl/cons64_core.v rtl/cons64_gc.v rtl/cons64_memsys.v rtl/cons64_cache.v rtl/cons64_stride.v
 
 clean:
 	rm -rf build

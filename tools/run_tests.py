@@ -18,9 +18,19 @@ the programs in the file, built into one image by tools/osbuild.py.
 
 A test that does not set CACHE itself is first run with the ideal one-cycle
 heap (CACHE=0), where its expectations are checked. It is then run again
-with each cache configuration in CACHE_CONFIGS, and everything except the
-cycle counts has to come out the same: the caches may only change timing.
+with each cache configuration in CACHE_CONFIGS, and everything the program
+can observe has to come out the same: the caches may only change timing.
 A test that sets CACHE is run once, exactly as declared.
+
+The collector normally works in the background, and how far it has got when
+the program does something depends on timing. So each test is also run with
+the collector that stops the processor (CONCURRENT=0) and with one that
+collects in the background all the time (GC_EAGER=1), and again the program
+must not be able to tell. A test that sets CONCURRENT is not varied this way.
+
+With the collector that stops the processor, timing decides nothing, so
+there a cache configuration must also leave the number of collections, the
+cells copied and the layout of the lists exactly as they were.
 """
 import glob
 import os
@@ -55,16 +65,34 @@ CACHE_CONFIGS = [
                             "L2_WAYS": 4, "L3_SETS": 4, "L3_WAYS": 4,
                             "L2_LAT": 1, "L3_LAT": 1, "MEM_LAT": 2}),
 ]
-# What a cache configuration must leave unchanged.
-SAME_KEYS = ["halted", "trapped", "cause", "r1_tag", "r1_val", "r2_tag",
-             "r2_val", "gc", "copied", "instrs", "r1_cells", "r1_adj",
-             "r2_cells", "r2_adj", "kentries", "outs"]
+# Other ways to run the collector. None may change what a program computes.
+GC_CONFIGS = [
+    ("collector stops the processor", {"CONCURRENT": 0, "CACHE": 0}),
+    ("collecting all the time", {"GC_EAGER": 1, "CACHE": 0}),
+    ("collecting all the time, tiny caches",
+     dict(CACHE_CONFIGS[1][1], GC_EAGER=1)),
+    ("collector stops the processor, tiny caches",
+     dict(CACHE_CONFIGS[1][1], CONCURRENT=0)),
+]
+# The last of those is also compared with the first of them, by STW_KEYS.
+STW_PAIR = ("collector stops the processor",
+            "collector stops the processor, tiny caches")
+# What every configuration must leave unchanged: all a program can observe.
+# A register that holds a pointer is compared by what it points to, which is
+# the printed value, not by the address.
+SAME_KEYS = ["halted", "trapped", "cause", "r1_tag", "r2_tag", "instrs",
+             "r1_cells", "r2_cells", "kentries", "outs"]
+# With the collector that stops the processor, a cache configuration must
+# also leave the collections themselves and the heap layout unchanged.
+STW_KEYS = ["r1_val", "r2_val", "gc", "copied", "r1_adj", "r2_adj"]
+POINTER_TAGS = (1, 5)
 CACHED_MAX_CYCLES = 20000000
 SIM_TIMEOUT = 600   # seconds of wall time for one simulation
 if os.environ.get("CONS64_QUICK"):
     # A faster pass, for trying out a change: one cache configuration
     # instead of four, and less patience with a design that hangs.
     CACHE_CONFIGS = CACHE_CONFIGS[1:2]
+    GC_CONFIGS = GC_CONFIGS[:2]
     CACHED_MAX_CYCLES = 6000000
     SIM_TIMEOUT = 150
 
@@ -198,6 +226,9 @@ def run_one(path):
         problems.append("the result contains undefined (x) values")
     if res["inv_fail"]:
         problems.append("heap invariant violated %d time(s)" % res["inv_fail"])
+    if res["ts_fail"]:
+        problems.append("a register held a pointer into the old space %d time(s)"
+                        % res["ts_fail"])
     if not checks:
         problems.append("test declares no expectations")
     for key, op, want in checks:
@@ -214,14 +245,20 @@ def run_one(path):
         if ref != value:
             problems.append("interpreter disagrees: it says %s, hardware says %s"
                             % (ref, value))
-    for label, cfg in ([] if pinned else CACHE_CONFIGS):
-        where = "with caches (%s)" % label
+    stw = params.get("CONCURRENT", 1) == 0
+    stw_first = None
+    variants = [] if pinned else [("with caches (%s)" % label, cfg)
+                                  for label, cfg in CACHE_CONFIGS]
+    if "CONCURRENT" not in params and "GC_EAGER" not in params:
+        variants += [(label, cfg) for label, cfg in GC_CONFIGS
+                     if not (pinned and cfg.get("CACHE", 0) != params["CACHE"])]
+    for where, cfg in variants:
         try:
             res2, value2 = simulate(path, dict(params, **cfg), name, CACHED_MAX_CYCLES)
         except RuntimeError as e:
             problems.append("%s: %s" % (where, e))
             continue
-        if label == "as shipped":
+        if where == "with caches (as shipped)":
             res["cached_cycles"] = res2["cycles"]
         if res2["undefined"]:
             problems.append("%s: the result contains undefined (x) values" % where)
@@ -230,19 +267,34 @@ def run_one(path):
         if res2["inv_fail"]:
             problems.append("%s: heap invariant violated %d time(s)"
                             % (where, res2["inv_fail"]))
-        if res2["sec_fail"]:
+        if res2["ts_fail"]:
+            problems.append("%s: a register held a pointer into the old space "
+                            "%d time(s)" % (where, res2["ts_fail"]))
+        if res2["sec_fail"] and not any(c[0] == "sec_fail" for c in checks):
             problems.append("%s: the normal world reached secure memory %d time(s)"
                             % (where, res2["sec_fail"]))
         if res2["console"] != res["console"]:
-            problems.append("%s: console is %s, but %s without caches"
+            problems.append("%s: console is %s, but %s in the first run"
                             % (where, res2["console"], res["console"]))
-        for key in SAME_KEYS:
+        keys = list(SAME_KEYS)
+        keys += [r + "_val" for r in ("r1", "r2")
+                 if res[r + "_tag"] not in POINTER_TAGS]
+        if stw:
+            keys += [k for k in STW_KEYS if k not in keys]
+        for key in keys:
             if res2[key] != res[key]:
-                problems.append("%s: %s is %d, but %d without caches"
+                problems.append("%s: %s is %d, but %d in the first run"
                                 % (where, key, res2[key], res[key]))
         if value2 != value:
-            problems.append("%s: value is %s, but %s without caches"
+            problems.append("%s: value is %s, but %s in the first run"
                             % (where, value2, value))
+        if where == STW_PAIR[0]:
+            stw_first = res2
+        if where == STW_PAIR[1] and stw_first is not None:
+            for key in STW_KEYS:
+                if res2[key] != stw_first[key]:
+                    problems.append("%s: %s is %d, but %d without caches"
+                                    % (where, key, res2[key], stw_first[key]))
     return shown, not problems, problems, res
 
 
@@ -253,19 +305,21 @@ def main():
     if len(sys.argv) > 1:       # run only the tests whose names contain a word
         tests = [t for t in tests if any(w in t for w in sys.argv[1:])]
     failed = 0
-    print("%-20s %-5s %8s %8s %5s %9s %9s" % (
-        "test", "", "cycles", "instrs", "gcs", "gc cycles", "cached"))
+    print("%-20s %-5s %8s %8s %5s %9s %8s %9s" % (
+        "test", "", "cycles", "instrs", "gcs", "gc cycles", "max wait", "cached"))
     for path in tests:
         name, ok, problems, res = run_one(path)
-        print("%-20s %-5s %8s %8s %5s %9s %9s" % (
+        print("%-20s %-5s %8s %8s %5s %9s %8s %9s" % (
             name, "PASS" if ok else "FAIL", res.get("cycles", "-"),
             res.get("instrs", "-"), res.get("gc", "-"), res.get("gc_cycles", "-"),
-            res.get("cached_cycles", "-")))
+            res.get("pause_max", "-"), res.get("cached_cycles", "-")))
         for p in problems:
             print("    " + p)
         failed += not ok
     print("\n'cycles' is with the ideal one-cycle heap, 'cached' with the caches as "
-          "shipped;\na test that sets CACHE itself shows only its own configuration.")
+          "shipped;\na test that sets CACHE itself shows only its own configuration."
+          "\n'gc cycles' is how long the collector was at work, 'max wait' the "
+          "longest\nunbroken stretch the processor spent waiting for it.")
     print("%d of %d tests passed" % (len(tests) - failed, len(tests)))
     sys.exit(1 if failed else 0)
 

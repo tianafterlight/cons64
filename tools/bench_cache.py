@@ -16,6 +16,12 @@ and three memory systems: the ideal one-cycle heap, the caches alone, and
 the caches with the stride predictor. The cost of the walk is the run's
 cycle count minus the cycle count of the same run with zero walks.
 
+The layouts are only what they say if nothing is collected unless the
+program asks, so the runs use the collector that stops the processor
+(CONCURRENT=0). Pass CONCURRENT=1 to see what the background collector
+makes of the first layout: it starts on its own near the end of the build
+and leaves the list partly in order.
+
 Usage: bench_cache.py [N=500] [REPEATS=10] [PARAM=value ...]
 """
 import os
@@ -105,6 +111,7 @@ def main():
     n = int(args[0]) if args else 500
     repeats = int(args[1]) if len(args) > 1 else 10
     extra.setdefault("AW", 14)
+    extra.setdefault("CONCURRENT", 0)
     print("%d-cell list walked %d times; cycles per cell visited\n" % (n, repeats))
     print("| Layout | %s |" % " | ".join(s for s, _ in SYSTEMS))
     print("|---|%s" % ("---|" * len(SYSTEMS)))

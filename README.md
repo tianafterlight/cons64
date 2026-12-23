@@ -1,9 +1,9 @@
 # cons64
 
 A small Lisp processor in Verilog: 64-bit tagged words, cons-cell memory, a
-garbage collector built into the hardware, a three-level cache with a
-stride predictor in front of the heap, and a secure world that a small
-operating system kernel runs in. It comes with a compiler for a small Lisp,
+garbage collector built into the hardware that works while the program
+runs, a three-level cache with a stride predictor in front of the heap, and
+a secure world that a small operating system kernel runs in. It comes with a compiler for a small Lisp,
 so you can write programs like this and run them on the simulated chip:
 
 ```lisp
@@ -41,7 +41,7 @@ protected kernel memory, with no input devices or storage.
 | Odd 36- and 40-bit words to make room for tags | 4 tag bits inside an ordinary 64-bit word, 60-bit payload | Done |
 | Microcoded stack machine | Register machine with overlapping fetch and execute; tag checks run in execute | Done |
 | One address space, no protection | Still one address space, protected without page tables. Pointers cannot be forged: only `CONS` makes one, arithmetic on a pointer traps, indirect jumps need a code-tagged word. A kernel runs in a secure world with its own registers, code and memory cells; a program handed a pointer to a secure cell can keep it but not open it | Done, in simulation. Programs share one heap and one set of caches |
-| Garbage collection pauses the program | Collection is a hardware state machine, but it still stops the processor while it runs | Not yet |
+| Garbage collection pauses the program | The collector is a hardware state machine that runs alongside the program. The processor stops only while its registers are redirected at the start of a collection, however much is live, and a check on every pointer loaded from memory keeps the program away from cells that have not been moved yet. A heap more than three quarters full of live data still gets collections that stop the processor, and so does the `gc` instruction | Done, in simulation. It shortens the waits, not the total: see [the measurements](#collecting-in-the-background) |
 | Single processor | Single processor | Not started |
 
 ## Try it
@@ -60,7 +60,10 @@ This builds each program in `tests/`, simulates it, and checks the result.
 After every collection the testbench also verifies that every live pointer
 still points at a whole cell in the live heap. Each program runs once with an
 ideal one-cycle heap and again behind four different cache configurations,
-and the caches are only allowed to change how many cycles it takes. The
+and the caches are only allowed to change how many cycles it takes. It runs
+four more times with the collector set up differently (stopping the
+processor for every collection, and collecting without a break), and that
+is not allowed to change what the program computes. The
 tests in `tests/os/` are whole systems: the kernel and several programs,
 some of them hostile. `make quick` runs everything with one cache
 configuration instead of four.
@@ -97,9 +100,16 @@ To measure what the caches and the stride predictor do to a list walk:
 python3 tools/bench_cache.py
 ```
 
+To compare collecting in the background with stopping the processor:
+
+```bash
+python3 tools/bench_gc.py
+```
+
 Hardware parameters go after the program name. `CACHE=0` swaps the caches for
-an ideal heap that answers every request in one cycle, and `PREFETCH=0` turns
-the stride predictor off:
+an ideal heap that answers every request in one cycle, `PREFETCH=0` turns
+the stride predictor off, and `CONCURRENT=0` makes the collector stop the
+processor for every collection:
 
 ```bash
 python3 tools/run.py tests/lisp/sort.lisp CACHE=0
@@ -171,7 +181,7 @@ then collects once.
 | Plain Cheney (breadth-first) | 0 of 19 |
 | cdr-chasing (default) | 19 of 19 |
 
-Collecting those 40 live cells took 611 clock cycles with cdr-chasing and 571
+Collecting those 40 live cells took 442 clock cycles with cdr-chasing and 440
 without. Once the pipeline is full, register-only instructions can finish
 one per clock. A taken branch or jump adds one cycle to refill the pipeline.
 `CAR` and `CDR` reads from the heap and `CONS` take two execute cycles when
@@ -195,6 +205,45 @@ because the step from one cell to the next keeps changing. Once the collector
 has put the cells in order, four cells share a cache line, and the predictor
 turns 1,250 L1 misses into 44.
 
+That table is measured with collections only where the program asks for
+them (`CONCURRENT=0`). With the background collector on, a collection
+starts by itself near the end of the build, and the list in the first row
+is already partly in order when the walk begins: 32.8 cycles per cell with
+the caches and 28.8 with the predictor.
+
+### Collecting in the background
+
+`tools/bench_gc.py` runs a program that keeps a table of 800 cells alive
+for its whole run while it builds and drops 600 short lists. Every
+collection has to move the table. "Longest wait" is the longest unbroken
+stretch the processor spent held up by the collector.
+
+| Heap (cells per space) | Memory | Collector stops the processor: cycles | longest wait | Background collector: cycles | longest wait |
+|---|---|---|---|---|---|
+| 4,096, a fifth live | Ideal | 641,066 | 8,638 | 601,735 | 60 |
+| | Caches | 1,149,090 | 72,979 | 1,229,039 | 558 |
+| 2,048, two fifths live | Ideal | 719,194 | 8,728 | 635,267 | 64 |
+| | Caches | 1,615,426 | 71,483 | 2,077,854 | 614 |
+| 1,024, four fifths live | Ideal | 1,333,966 | 8,658 | 1,338,530 | 8,658 |
+| | Caches | 5,299,166 | 69,564 | 5,355,023 | 57,830 |
+
+With room in the heap, the longest wait falls from a whole collection to
+the time it takes to redirect the registers: about 60 cycles when the cells
+involved are in L1, about 600 when they have to come from memory. It no
+longer grows with the amount of live data.
+
+The total is another matter. With the ideal heap the background collector
+is a little faster, because it works in cycles the program was not using
+the memory for. Behind the caches it is 7% and 29% slower in the first two
+heaps. The collector moves about one cell per cache miss, the program
+creates cells from a line it already holds, and the rule that keeps the
+program from outrunning the collector makes it wait, briefly but often.
+The last heap is too full for a background collection to be worth
+starting, so the collector falls back to stopping the processor and the
+two columns come out the same. In heaps of a few dozen cells, where a
+collection is mostly the fixed cost of redirecting 33 registers,
+collecting in the background costs 20% to 50% more cycles.
+
 These are cycle counts from simulation. Nothing here has been timed on real
 hardware. The cache sizes are deliberately small so that a small test heap
 overflows them, and the latencies are parameters chosen to resemble the
@@ -204,12 +253,12 @@ ratios between real cache levels.
 
 | Path | Contents |
 |---|---|
-| `rtl/cons64_core.v` | Two-stage processor pipeline, both worlds' registers, tag and privilege checks |
-| `rtl/cons64_gc.v` | Allocator and copying collector |
+| `rtl/cons64_core.v` | Two-stage processor pipeline, both worlds' registers, tag and privilege checks, the read barrier |
+| `rtl/cons64_gc.v` | Allocator and copying collector, background and stop-the-processor |
 | `rtl/cons64_memsys.v` | Heap RAM, with L1, L2 and L3 in front of it when `CACHE=1` |
 | `rtl/cons64_cache.v` | One cache level: set-associative, write-back |
 | `rtl/cons64_stride.v` | Stride predictor that tells L1 what to fetch next |
-| `rtl/cons64_top.v` | Core, collector, heap memory system and code ROM wired together; the secure-cell check at the memory |
+| `rtl/cons64_top.v` | Core, collector, heap memory system and code ROM wired together; who gets the memory port; the secure-cell check at the memory |
 | `os/kernel.lisp`, `os/user.lisp` | The kernel, and the functions programs call it with |
 | `tb/tb.v` | Testbench and heap invariant checker |
 | `tools/lispc.py` | Lisp compiler |
@@ -220,6 +269,7 @@ ratios between real cache levels.
 | `tools/run_tests.py`, `tools/fuzz.py` | Test runner and random-program fuzzer |
 | `tools/fuzz_os.py` | The fuzzer again, with the programs as processes under the kernel |
 | `tools/bench_cache.py` | List-walk measurement across memory layouts and cache settings |
+| `tools/bench_gc.py` | Background collection against stopping the processor, across heap sizes |
 | `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds |
 | `docs/OS.md` | The kernel: system calls, sealed boxes, scheduling, limits |
@@ -231,14 +281,18 @@ ratios between real cache levels.
    report real area and clock speed.
 2. Grow the Lisp: closures, global variables, division, strings, and a
    compiler written in Lisp instead of Python.
-3. Incremental collection with a hardware read barrier (Baker's algorithm), so
-   the program keeps running during a collection.
+3. Make background collection cheaper behind the caches: copy without
+   fetching the destination line, and let the collector's misses overlap
+   with the program's instead of taking turns at one port.
 4. Allocate without fetching: `CONS` into a fresh cache line currently reads
    the old contents of that line from memory first, only to overwrite them.
-5. Vectors, strings and wider integers; arithmetic overflow currently wraps.
-6. Give the kernel more to manage: console input and interrupts from
+5. Redirect the registers a few at a time, and collect short-lived cells
+   separately from long-lived ones, so that a crowded heap no longer falls
+   back to stopping the processor.
+6. Vectors, strings and wider integers; arithmetic overflow currently wraps.
+7. Give the kernel more to manage: console input and interrupts from
    devices, a receive that waits, programs loaded after start-up.
-7. Save a program's registers without allocating: a context switch costs 243
+8. Save a program's registers without allocating: a context switch costs 243
    instructions today, most of them building and taking apart a list.
 
 ## Lineage
@@ -248,6 +302,9 @@ ratios between real cache levels.
 - The MIT CADR and Symbolics 3600 for tagged architecture.
 - C. J. Cheney, *A Nonrecursive List Compacting Algorithm* (1970), the basis of
   the collector.
+- Henry Baker, *List Processing in Real Time on a Serial Computer* (1978), for
+  collecting while the program runs: the read barrier, and tying the
+  collector's progress to allocation.
 - David Moon, *Garbage Collection in a Large Lisp System* (1984), for the idea
   that copy order should follow list structure.
 

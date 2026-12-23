@@ -116,6 +116,8 @@ inline, fold constants, or eliminate dead code.
 - `make fuzz` generates random well-typed programs and compares compiled code
   on the simulator against the interpreter, once with the default heap and
   once with a 16-cell heap so collections land in the middle of compiled code.
+  Each program is then run again with the collector working differently:
+  stopping the processor, or collecting in the background without a break.
 
 Because the interpreter and compiler share the macro expansion, a mistake
 there would not show up in the comparison; the hand-written tests cover it.

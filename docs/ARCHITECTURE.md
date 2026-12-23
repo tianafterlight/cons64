@@ -65,7 +65,7 @@ Instructions are 32 bits. Code lives in a separate ROM of up to 16384 words.
 | 13 | `blt rd, ra, addr` | signed fixnum compare; traps on non-fixnums |
 | 14 | `btag rd, tag, addr` | branch if rd has this tag |
 | 15 | `bntag rd, tag, addr` | branch if it does not |
-| 16 | `gc` | force a collection |
+| 16 | `gc` | collect now: a full collection, with the processor stopped |
 | 17 | `lcode rd, addr` | rd = code-tagged pointer to addr |
 | 18 | `scons rd, ra, rb` | like `cons`, but the cell is secure and rd is SCONS-tagged |
 | 19 | `svc` | normal world only: enter the secure world |
@@ -97,7 +97,7 @@ what happens next.
 | Cause | Meaning |
 |---|---|
 | 1 | type: an operand had the wrong tag |
-| 2 | out of memory: the heap is still full after a collection |
+| 2 | out of memory: the heap is still full after a full collection |
 | 3 | illegal instruction |
 | 4 | jump: `jr` through a word that is not code-tagged |
 | 5 | protection: touched a secure cell from the normal world, or ran the other world's code |
@@ -126,22 +126,34 @@ results. Operand tag checks run in the execute stage alongside the operation.
 | Register operations, branches, jumps, `setcar`, `setcdr` | 1 |
 | `car` or `cdr` of NIL | 1 |
 | `car` or `cdr` of a cons, or `cons` without collection | 2 |
+| `car` or `cdr` that loads a pointer into the old space, during a background collection | 2, plus 3 to 6 for the collector to redirect it, after it finishes the step it is on |
 
 Reset and taken control transfers need one fetch cycle to fill the pipeline.
 A taken branch or jump discards the sequential word that was fetched during
 execution. A heap operation holds the current instruction until its last cycle.
-Collection also holds the instruction, so a `cons` that retries after collection
-reads the updated register roots.
+A `cons` that starts a collection holds the instruction too, and starts again
+from the top once the registers have been redirected, so it reads the
+updated roots.
+
+While a background collection is running, a heap operation can also wait a
+few cycles for the memory port, and a `cons` can wait for the collector to
+catch up. See [Collecting in the background](#collecting-in-the-background).
 
 ## Heap and collector
 
 The heap is 2^AW words (parameter `AW`, default 12), divided into two equal
-semispaces. Allocation bumps a pointer by two words. When the active space is
-full, `cons` starts a collection and retries; if the space is still full
-afterwards, it traps.
+semispaces. Allocation bumps a pointer by two words. The collector is a
+state machine in `rtl/cons64_gc.v` that shares the heap's single memory port
+with the core. It copies the live cells into the empty space (Cheney's
+algorithm), after which the old space is free.
 
-The collector is a state machine in `rtl/cons64_gc.v` that shares the heap's
-single memory port with the core. It implements Cheney's copying algorithm:
+There are two kinds of collection. A background collection is the normal
+one: it starts when room is getting short and the program keeps running
+while it works. A full collection stops the processor until it is done. It
+happens when `cons` finds no room at all, and when the program executes
+`gc`. If the space is still full after a full collection, `cons` traps.
+
+A full collection goes like this:
 
 1. Flip: the empty space becomes the new active space.
 2. Forward each of the normal world's 16 registers.
@@ -166,8 +178,108 @@ shared structure are handled.
 
 `LINEARIZE=0` gives plain breadth-first Cheney order for comparison.
 
-Copying one cell takes 6 cycles when its lines are in L1. The collector stops the core for the whole
-collection; making it incremental is on the roadmap.
+In a full collection, copying a cell along a list takes 6 cycles when its
+lines are in L1, and examining a word that needs nothing takes 2.
+
+### Collecting in the background
+
+With `CONCURRENT=1` (the default) a collection starts before the space is
+full, and the processor is held only while the 33 roots are redirected: one
+cycle for a root that is not a pointer into the old space, five to eight for
+one that is. Then the program runs again and the collector does the rest in
+the cycles the program leaves the memory port free. This is Baker's
+algorithm. Four rules keep the program and the collector out of each
+other's way.
+
+**Registers only hold pointers into the new space.** The roots are
+redirected before the program resumes. After that the only way an old
+pointer could reach a register is by being loaded from memory, so the core
+checks every word `car` and `cdr` load. If it is a CONS or SCONS pointer
+into the old space, the core does not put it in the register. It hands the
+word to the collector and waits. The collector moves the cell, or finds the
+forwarding word if it has been moved already, and returns the new pointer.
+This is the read barrier. The check is one comparison of the address's top
+bit with the current space, and it costs nothing when no collection is
+running, because then no word in the live heap points into the old space.
+It follows that the program never reads or writes the old space, and that
+`eq` on two registers is still a plain comparison.
+
+**The collector works in steps.** A step examines one word of the new
+space: it reads the word and, if it points into the old space, moves the
+cell and writes the new pointer back. A barrier request is taken between
+steps. The program's own memory requests go ahead of the collector's in any
+cycle, with one exception: for two cycles of a step the collector is still
+using the word it has just read, and the port stays the collector's. So the
+program waits at most two accepted requests for the port, and a step that
+is itself waiting for a cache miss holds nothing up. The one thing the
+program can do to a step in progress is overwrite the word being examined
+(`setcar` or `setcdr` on that cell). The collector watches for a write to
+that address, and if it sees one it does not write its own result back: the
+program's value is newer, and it came from a register, so it already points
+into the new space.
+
+**New cells go at the other end.** Copies fill the new space from the bottom
+up. Cells the program creates during the collection are taken from the top
+down, and are never scanned: they are written from registers. The old space
+had some number of words in use at the flip, and no more than that can be
+copied, so that much room at the bottom is kept for copies and the program
+has the rest. When the collection ends the program goes back to allocating
+upward, from the end of the copies.
+
+**The program may not outrun the collector.** The work that may be left is
+the words still to copy plus the words still to examine. A `cons` that
+would leave less than a fixed fraction of that in free room waits until the
+collector has caught up. The fraction is chosen at the flip so that the
+rule holds to begin with: a collection that starts with a quarter of the
+space free requires one free word for every eight words of possible work.
+Each `cons` therefore waits for at most sixteen words of copying or
+examining, the collection is always finished before the room runs out, and
+what a collection costs the program is spread over its allocations.
+
+A background collection starts when less than a quarter of a space is free
+(`START_SHIFT`), not counting the kernel's reserve. If the previous
+collection left less than half a space, the next starts when half of what
+it left has been used, and the fraction above is larger.
+
+If the previous collection left less than a quarter of a space
+(`CROWD_SHIFT`), no background collection starts at all. The program runs
+until the space is full and gets a full collection, as it did before there
+was a background collector. A background collection needs room to work in,
+and the cells the program creates during one survive it even if they die
+at once. With three quarters of a space live, it would come round more
+often than a full collection, cost more in all, and make the program wait
+nearly as long. The next collection that leaves a quarter free turns
+background collection on again.
+
+cdr-chasing works differently here. A chase is a step of its own, and it
+reads the cdr again instead of using the copy it has, since the program may
+have changed it. A barrier request or another root cuts a chase short, and
+the ordinary scan picks up what was left. Lists come out less tidily than
+after a full collection.
+
+`ulive` is measured only by full collections, which is what `gc` asks for.
+
+`CONCURRENT=0` makes every collection a full one. That is the collector the
+design had before, and it is kept as the reference the background collector
+is tested against.
+
+#### What this does not do
+
+- It does not make collection cheaper. Cells created during a collection
+  survive it even if they die at once, so collections come sooner, and
+  each one redirects all 33 roots however little there is to move. In the
+  smallest test heaps, of 16 and 64 cells, programs take 20% to 50% more
+  cycles than with `CONCURRENT=0`.
+- Behind the caches the collector is limited by memory, about one cell
+  moved per cache miss, while the program allocates from a line it already
+  has. The pacing rule then makes the program wait often. The waits stay
+  short, but they add up: see the measurements in the README.
+- A full collection still stops the processor: `gc`, a `cons` that finds
+  the space completely full, and every collection while more than three
+  quarters of a space is live.
+- The 33 roots are redirected in one go. That is the longest the processor
+  is held when there is room: 50 to 70 cycles in the tests here, with the
+  cells in L1.
 
 ## Heap memory system
 
@@ -191,12 +303,18 @@ flowchart TD
 
 ### Stalling
 
-When L1 cannot answer a request in the cycle it is asked, the memory system
-raises `stall`. The top level then holds the core, the collector and the
-instruction register still for that cycle, and the request stays on the port
-until it is accepted. Nothing else about the core or the collector changes,
-so an L1 hit costs exactly what the heap cost before there were caches, and
-the cycle counts under [Core timing](#core-timing) are the L1-hit case.
+The core and the collector each have a stall input. Whichever of them has a
+request on the port that has not been accepted, because L1 cannot answer in
+that cycle or because the other one is being served, holds still for that
+cycle and keeps asking. The core's instruction register holds with it. The
+one that is not asking for memory carries on. Nothing else about the core or
+the collector changes, so an L1 hit costs exactly what the heap cost before
+there were caches, and the cycle counts under [Core timing](#core-timing)
+are the L1-hit case.
+
+When the request on the port changes hands while L1 is fetching a line for
+the previous one, L1 finishes the fetch and answers the new request as soon
+as it can: at once, if it is a hit.
 
 `CACHE=0` replaces all of this with a RAM that answers in one cycle and never
 stalls. It is the reference the cached design is tested against.
@@ -276,8 +394,9 @@ prefetches started (`pf`), and prefetched lines that were later asked for
   The predictor hides most of that wait by fetching ahead of the allocation
   pointer, but the read itself is wasted work.
 - Only one prefetch can be in flight, and only into L1.
-- The collector uses the same caches as the program, and still stops the
-  program while it runs.
+- The collector uses the same caches as the program and takes turns with
+  it at the one memory port. What it copies pushes the program's lines out
+  of L1, and its misses are not overlapped with the program's.
 - The code ROM is not cached.
 - L1 is looked up and answers within one cycle. Whether that fits a real
   clock period is unknown until the design is synthesized.
@@ -338,7 +457,7 @@ registers one at a time with `getu` and `setu`.
 | 3 | `timer` | normal-world instructions left before a timer interrupt; 0 is off |
 | 4 | `seclimit` | first code address of the normal world. After reset every address is secure |
 | 5 | `reserve` | heap words kept back from the normal world |
-| 6 | `ulive` | cells the normal world's registers reached at the last collection; read only |
+| 6 | `ulive` | cells the normal world's registers reached at the last full collection; read only |
 
 ### Secure memory
 
@@ -392,10 +511,14 @@ Two things let a kernel survive a program that fills the heap.
 heap full while they are still free, so the out-of-memory fault arrives with
 room for the kernel to handle it.
 
-`ulive` tells the kernel how much a program holds. The collector visits the
-normal world's registers first and counts what it copies before turning to
-anything else. To weigh a program that is not running, a kernel puts its
-saved registers in place with `setu`, executes `gc`, and reads the count.
+`ulive` tells the kernel how much a program holds. A full collection visits
+the normal world's registers first and counts what it copies before turning
+to anything else. To weigh a program that is not running, a kernel puts its
+saved registers in place with `setu`, executes `gc`, which is always a full
+collection, and reads the count.
+
+The reserve is also kept out of the room a background collection gives the
+program, so a kernel entered in the middle of one finds its words there.
 
 ### What this does not do
 
@@ -419,7 +542,14 @@ The testbench also checks a heap invariant at the end of every collection:
 every CONS or SCONS word in a register of either world, in `kstate` or in
 the live heap must point to an even address inside the live part of the
 active space, no FWD word may remain, and the memory's record of whether the
-cell is secure must agree with the pointer's tag.
+cell is secure must agree with the pointer's tag. The live part is the
+copies at the bottom of the space and, after a background collection, the
+cells the program created at the top.
+
+A second check runs every time an instruction finishes, collection or no
+collection: no register of either world, and not `kstate`, may hold a
+pointer outside the active space. That is the rule the read barrier exists
+to keep.
 
 The tests were checked against deliberately broken versions of the design
 (a collector that ignores forwarding words, skips the scan phase, or forwards
@@ -432,12 +562,66 @@ and requires the simulated processor and the interpreter to print the same
 value, both with the default heap and with a 16-cell heap that forces
 collections in the middle of compiled code. See [LISP.md](LISP.md).
 
+### Background collection
+
+How far a background collection has got when the program does something
+depends on timing, and none of it may show. So a test that does not set
+`CONCURRENT` itself is run four more times: with the collector that stops
+the processor, with that collector behind the tiny caches, with a
+background collection going on all the time (`GC_EAGER=1`, which starts
+the next one the moment the last one ends), and with that behind the tiny
+caches. Every run must give the same printed value, the same non-pointer
+registers, the same number of instructions, lists of the same length and
+the same console output. Pointers are compared by what they point to: the
+addresses differ from run to run and are allowed to.
+
+With `GC_EAGER=1` a collection is in progress during nearly every
+instruction, including the kernel's, so the read barrier, the shared memory
+port and writes into cells that are being moved are exercised by every test
+in the suite, not only by the ones written for them. Those are `bg_barrier`
+(loads of pointers to cells not yet moved), `bg_mutate` and `lisp/churn`
+(a list reversed in place while it is being moved), `bg_pause` and
+`bg_pause_off` (600 live cells: no wait longer than 100 cycles, against at
+least 3,000 when the processor is stopped), `bg_then_gc` (`gc` during a
+background collection), `bg_crowded` (the fall-back to full collections)
+and `bg_wall` (the room runs out in the cycle a background collection
+ends).
+
+Both fuzzers do the same with random programs. `tools/fuzz.py` runs each
+one again in the default heap with a background collection going all the
+time, and in the 16-cell heap with either that or the stopping collector;
+half of its runs behind caches collect all the time too. `tools/fuzz_os.py`
+runs every other system of three processes a second time: behind caches,
+collecting all the time, or with the stopping collector.
+
+The collector that stops the processor is the reference. Before the
+background collector was given any speed-ups of its own, the design built
+with `CONCURRENT=0` was compared with the previous version of the hardware
+over every test and every cache configuration, 133 runs, and matched it in
+every result field, cycle counts and cache counters included.
+
+These tests were checked against 35 deliberately broken versions of the
+new logic. 33 fail at least one test. Among them: no read barrier, or one
+that ignores secure pointers, answers early or returns the old pointer; a
+root left out of the first pass; the memory port not held for the
+collector while it still needs the word it read, or held when it should
+not be; a collector that overwrites a word the program has just changed;
+new cells placed in the room kept for copies; the allocation direction
+switched in the middle of a `cons`; no pacing; a `gc` that does not wait
+for the collection in progress; and a full collection requested while a
+background one is still finishing. The last of these passed every test at
+first, and `bg_wall` was written to catch it. The two that still pass
+change timing and list layout and nothing a program can see: one chases a
+list's cdr without a break, as a full collection does, and the other leaves
+a flag set so that a chase sometimes gives up a write that the scan makes
+later anyway.
+
 ### Caches
 
 The caches may change timing and nothing else, and the tests hold them to
-that. A test that does not set `CACHE` itself runs five times: once with the
-ideal one-cycle heap, where its expectations are checked, and once behind
-each of four cache configurations:
+that. A test that does not set `CACHE` itself is run once with the ideal
+one-cycle heap, where its expectations are checked, and once behind each of
+four cache configurations:
 
 | Configuration | Purpose |
 |---|---|
@@ -446,10 +630,15 @@ each of four cache configurations:
 | Direct-mapped, 4-word lines | One way per set |
 | 4-way, 16-word lines, no predictor | Wide lines, and the caches without prefetching |
 
-Every cached run must end with the same registers, the same printed value,
-the same number of instructions and collections, the same list layout, and
-no heap invariant failure. The testbench reads heap words through the caches
-for this, taking the newest copy from whichever level holds it.
+Every cached run must end with the same printed value, the same
+non-pointer registers, the same number of instructions, lists of the same
+length, and no heap invariant failure. With the collector that stops the
+processor, where timing decides nothing, it must also end with the same
+pointers, the same number of collections, the same number of cells copied
+and the same list layout; that is checked for every test behind the tiny
+caches, and behind all four for the tests that set `CONCURRENT=0`. The
+testbench reads heap words through the caches for this, taking the newest
+copy from whichever level holds it.
 
 A cache that never hits, or a predictor that never fires, would still give
 right answers. So six tests fix a configuration and check counters and
@@ -517,4 +706,7 @@ cycle overwrites, the other removes a condition that is always true.
 
 Random testing at the instruction level (the fuzzers only produce what the
 compiler emits), random hostile programs, and formal proof. Nothing here
-tests for information leaking through timing.
+tests for information leaking through timing. The background collector's
+correctness rests on the two checks above and on comparing runs; the
+argument that the pacing rule always finishes a collection in time is
+written in `rtl/cons64_gc.v` and is not checked mechanically.
