@@ -1,9 +1,27 @@
-// cons64 top level: core + collector + heap memory system + code ROM.
+// cons64 top level: NCPU cores + collector + heap memory system + code ROM.
+//
+// The cores share everything that is memory: one code ROM, one heap, one
+// collector, one set of caches. Each has its own registers. What keeps them
+// out of each other's way is all in this file:
+//
+//   - The heap has one port. Each cycle it serves one request: a core's, in
+//     turn, or the collector's.
+//   - A cell is created by two writes. From a core's first to its second, no
+//     other core may begin one.
+//   - XCHG reads a word and writes it. From the read to the write, no other
+//     core is served at all.
+//   - A collection starts with every core between two instructions. The core
+//     that asks for one waits until the others have got there and stopped,
+//     and they stay stopped until the collector lets the program go on: at
+//     the end of a full collection, or once the roots of a background one
+//     have been redirected.
+//   - HALT, or a fault in the secure world, on any core stops them all.
 `include "cons64_defs.vh"
 
 module cons64_top #(
     parameter AW         = 12,   // heap = 2^AW words, split into two semispaces
     parameter PCW        = 14,
+    parameter NCPU       = 1,    // processors, 1 to 8
     parameter LINEARIZE  = 1,
     parameter CONCURRENT = 1,    // 0 = the collector always stops the processor
     parameter GC_EAGER   = 0,    // testing only; see cons64_gc.v
@@ -28,13 +46,13 @@ module cons64_top #(
 ) (
     input  wire        clk,
     input  wire        rst,
-    output wire        halted,
-    output wire        trapped,
-    output wire [3:0]  cause,
-    output wire        retire,        // pulses once per completed instruction
+    output wire        halted,        // some core executed HALT
+    output wire        trapped,       // some core faulted in the secure world
+    output wire [3:0]  cause,         // ... the lowest-numbered such core's reason
+    output wire [NCPU-1:0] retire,    // per core: an instruction completed
     output wire [31:0] gc_count,
     output wire [31:0] cells_copied,
-    output wire        gc_pause,      // the processor is waiting for the collector
+    output wire [NCPU-1:0] gc_pause,  // per core: waiting for the collector
     output wire        gc_done,       // a collection ends this cycle
     // cache counters, all zero when CACHE = 0
     output wire [31:0] l1_acc,
@@ -45,39 +63,66 @@ module cons64_top #(
     output wire [31:0] l3_miss,
     output wire [31:0] pf_issued,
     output wire [31:0] pf_used,
-    // console: one word each time the kernel executes OUT
-    output wire        out_valid,
-    output wire [63:0] out_data,
-    output wire        world_ns       // 1 while in the normal world
+    // console, per core: one word each time the kernel executes OUT
+    output wire [NCPU-1:0]    out_valid,
+    output wire [64*NCPU-1:0] out_data,
+    output wire [NCPU-1:0]    world_ns   // per core: 1 while in the normal world
 );
-    // The core and the collector share the heap's one port. Each has its own
-    // stall: whichever is not being served holds still, with its instruction
-    // register, and keeps asking.
+    localparam CW = (NCPU > 1) ? $clog2(NCPU) : 1;
+
     wire mem_stall;                   // the heap has not accepted this request
-    wire c_stall, g_stall;
+    wire g_stall;
 
-    // ---- code ROM ----
+    // ---- code ROM: one memory, a read port for each core ----
     reg  [31:0]    rom [0:(1<<PCW)-1];
-    reg  [31:0]    rom_q;
-    wire [PCW-1:0] rom_addr;
     initial if (ROM_FILE != "") $readmemh(ROM_FILE, rom);
-    always @(posedge clk) if (!c_stall) rom_q <= rom[rom_addr];
 
+    // ---- per core ----
+    wire [NCPU-1:0]     c_stall;
+    wire [AW*NCPU-1:0]  c_addr;
+    wire [NCPU-1:0]     c_re, c_we, c_alloc, c_sec, c_lock;
+    wire [64*NCPU-1:0]  c_wdata;
+    wire [NCPU-1:0]     mem_fault;
+    wire [NCPU-1:0]     alloc_bump;
+    wire [NCPU-1:0]     gc_start, gc_full, gc_ack, gc_waiting;
+    wire [NCPU-1:0]     bar_req, bar_done;
+    wire [64*NCPU-1:0]  bar_word;
+    wire [64*NCPU-1:0]  root_rdata;
+    wire [NCPU-1:0]     root_we;
+    wire [NCPU-1:0]     hold, parked;
+    wire [NCPU-1:0]     c_halted, c_trapped;
+    wire [4*NCPU-1:0]   c_cause;
+    wire [PCW*NCPU-1:0] cur_pc;
+    wire [NCPU-1:0]     spw_we;
+    wire [4*NCPU-1:0]   spw_idx;
+    wire [64*NCPU-1:0]  spw_data;
+    wire [AW*NCPU-1:0]  c_reserve;     // every core's copy; they are all the same
+
+    // ---- shared ----
     wire [63:0]    mem_rdata;
-    wire [AW-1:0]  c_addr, g_addr, alloc_ptr;
-    wire           c_re, c_we, g_re, g_we;
-    wire [63:0]    c_wdata, g_wdata;
-    wire           alloc_full, alloc_bump;
-    wire           gc_start, gc_full, gc_idle, gc_go, gc_want, gc_slow;
-    wire           gc_space, gc_waiting, g_lock;
-    wire           bar_req, bar_done;
-    wire [63:0]    bar_word, bar_res;
+    wire [AW-1:0]  g_addr, alloc_ptr;
+    wire           g_re, g_we, g_alloc, g_sec, g_lock;
+    wire [63:0]    g_wdata;
+    wire           alloc_full, alloc_low;
+    wire           gc_idle, gc_go, gc_want, gc_slow, gc_space;
+    wire           g_bar_take, g_bar_done;
+    wire [63:0]    bar_res;
+    wire [CW-1:0]  root_cpu;
     wire [5:0]     root_idx;
-    wire [63:0]    root_rdata, root_wdata;
-    wire           root_we;
-    wire [PCW-1:0] cur_pc;
-    wire           c_alloc, c_sec, g_alloc, g_sec, alloc_low;
-    wire [AW-1:0]  reserve, ulive;
+    wire [63:0]    root_wdata;
+    wire           g_root_we;
+    wire [AW-1:0]  ulive;
+
+    // The lowest-numbered core with its bit set.
+    function [CW-1:0] lowest;
+        input [NCPU-1:0] v;
+        integer n;
+        begin
+            lowest = {CW{1'b0}};
+            for (n = NCPU - 1; n >= 0; n = n - 1)
+                if (v[n]) lowest = n[CW-1:0];
+        end
+    endfunction
 
     // ---- secure memory ----
     // One bit per cell says whether the cell belongs to the secure world.
@@ -87,70 +132,184 @@ module cons64_top #(
     // never reaches the caches or the RAM. This repeats, at the memory, the
     // check the core already makes on the pointer's tag.
     reg  sec_map [0:(1<<(AW-1))-1];
-    wire [AW-2:0] c_cell    = c_addr[AW-1:1];
-    wire          mem_fault = ((SEC_CHECK & 2) != 0) && world_ns &&
-                              (c_re || c_we) && !c_alloc && sec_map[c_cell];
 
-    // The core's request goes ahead of the collector's, except in the two
+    // ---- who gets the heap this cycle ----
+    // A core's request goes ahead of the collector's, except in the two
     // cycles of a step where the collector still needs the word it has just
-    // read to stay on the read-data lines (`g_lock`).
-    wire          c_rq    = (c_re || c_we) && !mem_fault;
-    wire          g_rq    = g_re || g_we;
-    wire          c_own   = c_rq && !g_lock;
-    wire [AW-1:0] m_addr  = c_own ? c_addr  : g_addr;
-    wire          m_re    = c_own ? c_re    : g_re;
-    wire          m_we    = c_own ? c_we    : g_we;
-    wire [63:0]   m_wdata = c_own ? c_wdata : g_wdata;
-    wire          m_alloc = c_own ? c_alloc : g_alloc;
-    wire          m_sec   = c_own ? c_sec   : g_sec;
-    assign c_stall  = c_rq && (g_lock || mem_stall);
-    assign g_stall  = g_rq && (c_own || mem_stall);
-    assign gc_pause = gc_waiting || (c_rq && g_lock);
+    // read to stay on the read-data lines (`g_lock`), and except while some
+    // core is waiting for the collector: with several cores, the ones that
+    // are not waiting could otherwise keep it from ever finishing.
+    // Among the cores it is round robin, from the one after the last served.
+    reg  [CW-1:0]   rr;
+    reg             alloc_busy;       // a core is between the two writes of a cell
+    reg  [CW-1:0]   alloc_owner;
+    wire [NCPU-1:0] c_rq, elig;
+    wire            lock_any  = |c_lock;
+    wire            g_rq      = g_re || g_we;
+    wire            g_first   = g_lock || (g_rq && (|gc_waiting));
+    wire            c_any     = (|elig) && !g_first;
+
+    reg [CW-1:0] sel;
+    integer p;
+    always @* begin
+        sel = lowest(elig);
+        for (p = NCPU - 1; p >= 0; p = p - 1)
+            if (elig[p] && (p[CW-1:0] > rr)) sel = p[CW-1:0];
+    end
+
+    wire [AW-1:0] m_addr  = c_any ? c_addr[AW*sel +: AW]   : g_addr;
+    wire          m_re    = c_any ? c_re[sel]              : g_re;
+    wire          m_we    = c_any ? c_we[sel]              : g_we;
+    wire [63:0]   m_wdata = c_any ? c_wdata[64*sel +: 64]  : g_wdata;
+    wire          m_alloc = c_any ? c_alloc[sel]           : g_alloc;
+    wire          m_sec   = c_any ? c_sec[sel]             : g_sec;
+    wire [PCW-1:0] sel_pc = cur_pc[PCW*sel +: PCW];
+    // The stride predictor follows streams by program counter; two cores at
+    // the same address are two streams.
+    wire [PCW-1:0] m_pc   = sel_pc ^ {{(PCW-CW-2){1'b0}}, sel, 2'b00};
+    assign g_stall = g_rq && (c_any || mem_stall);
+
+    wire first_acc = c_any && m_we && m_alloc && !mem_stall && !alloc_bump[sel];
+    wire bump_any  = |(alloc_bump & ~c_stall);
 
     integer si;
     initial for (si = 0; si < (1 << (AW-1)); si = si + 1) sec_map[si] = 1'b0;
-    always @(posedge clk)
+    always @(posedge clk) begin
         if (!mem_stall && m_we && m_alloc) sec_map[m_addr[AW-1:1]] <= m_sec;
+        if (rst) begin
+            rr          <= {CW{1'b0}};
+            alloc_busy  <= 1'b0;
+            alloc_owner <= {CW{1'b0}};
+        end else begin
+            if (c_any && !mem_stall) rr <= sel;
+            if (bump_any) alloc_busy <= 1'b0;
+            else if (first_acc) begin
+                alloc_busy  <= 1'b1;
+                alloc_owner <= sel;
+            end
+        end
+    end
 
-    cons64_core #(.AW(AW), .PCW(PCW), .VECTOR(VECTOR), .SEC_CHECK(SEC_CHECK)) core (
-        .clk(clk), .rst(rst),
-        .rom_addr(rom_addr), .rom_q(rom_q),
-        .stall(c_stall),
-        .mem_addr(c_addr), .mem_re(c_re), .mem_we(c_we), .mem_wdata(c_wdata),
-        .mem_rdata(mem_rdata),
-        .mem_alloc(c_alloc), .mem_sec(c_sec), .mem_fault(mem_fault),
-        .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_low(alloc_low),
-        .ulive(ulive), .reserve(reserve), .alloc_bump(alloc_bump),
-        .gc_start(gc_start), .gc_full(gc_full), .gc_idle(gc_idle),
-        .gc_go(gc_go), .gc_want(gc_want), .gc_slow(gc_slow), .gc_space(gc_space),
-        .gc_waiting(gc_waiting),
-        .bar_req(bar_req), .bar_word(bar_word),
-        .bar_done(bar_done), .bar_res(bar_res),
-        .root_idx(root_idx), .root_rdata(root_rdata),
-        .root_we(root_we), .root_wdata(root_wdata),
-        .halted(halted), .trapped(trapped), .cause(cause), .retire(retire),
-        .cur_pc(cur_pc), .world_ns(world_ns),
-        .out_valid(out_valid), .out_data(out_data)
-    );
+    // ---- starting a collection ----
+    // C_IDLE: nobody has asked. C_STOP: `cinit` has asked and the others are
+    // on their way to the end of their instructions. C_RUN: the collector is
+    // running with the others stopped. A core that asks while every other
+    // core is already stopped (not started yet, say) gets its collection at
+    // once, as a single core always does.
+    localparam C_IDLE = 2'd0, C_STOP = 2'd1, C_RUN = 2'd2;
+    reg  [1:0]      cst;
+    reg  [CW-1:0]   cinit;
+    wire            stop_all = (|c_halted) || (|c_trapped);
+    wire [CW-1:0]   req_lo   = lowest(gc_start);
+    wire [CW-1:0]   asker    = (cst == C_IDLE) ? req_lo : cinit;
+    wire [NCPU-1:0] asker_1h = {{(NCPU-1){1'b0}}, 1'b1} << asker;
+    wire            all_parked = &(parked | asker_1h);
+    wire            start_now  = (cst != C_RUN) && gc_start[asker] && all_parked;
+    assign gc_ack = start_now ? asker_1h : {NCPU{1'b0}};
+    assign hold   = {NCPU{stop_all}} |
+                    ((cst == C_IDLE) ? {NCPU{1'b0}} : ~({{(NCPU-1){1'b0}}, 1'b1} << cinit));
 
-    cons64_gc #(.AW(AW), .LINEARIZE(LINEARIZE), .CONCURRENT(CONCURRENT),
+    always @(posedge clk) begin
+        if (rst) begin
+            cst   <= C_IDLE;
+            cinit <= {CW{1'b0}};
+        end else begin
+            case (cst)
+            C_IDLE: if (|gc_start) begin
+                        cinit <= req_lo;
+                        cst   <= start_now ? C_RUN : C_STOP;
+                    end
+            C_STOP: if (!gc_start[cinit]) cst <= C_IDLE;
+                    else if (start_now)   cst <= C_RUN;
+            C_RUN:  if (gc_go) cst <= C_IDLE;
+            default: cst <= C_IDLE;
+            endcase
+        end
+    end
+
+    // ---- the read barrier serves one core at a time ----
+    reg  [CW-1:0] bar_owner;
+    wire [CW-1:0] bar_pick = lowest(bar_req);
+    always @(posedge clk) begin
+        if (rst) bar_owner <= {CW{1'b0}};
+        else if (g_bar_take) bar_owner <= bar_pick;
+    end
+
+    genvar gi;
+    generate
+    for (gi = 0; gi < NCPU; gi = gi + 1) begin : g_cpu
+        localparam [CW-1:0] ME = gi;
+        reg  [31:0]    rom_q;
+        wire [PCW-1:0] rom_addr;
+        always @(posedge clk) if (!c_stall[gi]) rom_q <= rom[rom_addr];
+
+        wire [AW-2:0] cidx = c_addr[AW*gi + 1 +: AW-1];
+        assign mem_fault[gi] = ((SEC_CHECK & 2) != 0) && world_ns[gi] &&
+                               (c_re[gi] || c_we[gi]) && !c_alloc[gi] && sec_map[cidx];
+        assign c_rq[gi]  = (c_re[gi] || c_we[gi]) && !mem_fault[gi];
+        assign elig[gi]  = c_rq[gi] &&
+                           !(lock_any && !c_lock[gi]) &&
+                           !(c_alloc[gi] && alloc_busy && (alloc_owner != ME));
+        wire own = c_any && (sel == ME);
+        assign c_stall[gi]  = c_rq[gi] && !(own && !mem_stall);
+        assign gc_pause[gi] = gc_waiting[gi] || (c_rq[gi] && g_lock);
+        assign bar_done[gi] = g_bar_done && (bar_owner == ME);
+        assign root_we[gi]  = g_root_we && (root_idx[5] || (root_cpu == ME));
+
+        cons64_core #(.AW(AW), .PCW(PCW), .CPU(gi), .NCPU(NCPU),
+                      .VECTOR(VECTOR), .SEC_CHECK(SEC_CHECK)) core (
+            .clk(clk), .rst(rst),
+            .rom_addr(rom_addr), .rom_q(rom_q),
+            .stall(c_stall[gi]),
+            .mem_addr(c_addr[AW*gi +: AW]), .mem_re(c_re[gi]), .mem_we(c_we[gi]),
+            .mem_wdata(c_wdata[64*gi +: 64]), .mem_rdata(mem_rdata),
+            .mem_alloc(c_alloc[gi]), .mem_sec(c_sec[gi]), .mem_fault(mem_fault[gi]),
+            .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_low(alloc_low),
+            .ulive(ulive), .reserve(c_reserve[AW*gi +: AW]), .alloc_bump(alloc_bump[gi]),
+            .gc_start(gc_start[gi]), .gc_full(gc_full[gi]), .gc_ack(gc_ack[gi]),
+            .gc_idle(gc_idle), .gc_go(gc_go), .gc_want(gc_want), .gc_slow(gc_slow),
+            .gc_space(gc_space), .gc_waiting(gc_waiting[gi]),
+            .bar_req(bar_req[gi]), .bar_word(bar_word[64*gi +: 64]),
+            .bar_done(bar_done[gi]), .bar_res(bar_res),
+            .hold(hold[gi]), .parked(parked[gi]), .mem_lock(c_lock[gi]),
+            .spw_we(spw_we[gi]), .spw_idx(spw_idx[4*gi +: 4]),
+            .spw_data(spw_data[64*gi +: 64]),
+            .spi_we(spw_we), .spi_idx(spw_idx), .spi_data(spw_data),
+            .root_idx(root_idx), .root_rdata(root_rdata[64*gi +: 64]),
+            .root_we(root_we[gi]), .root_wdata(root_wdata),
+            .halted(c_halted[gi]), .trapped(c_trapped[gi]),
+            .cause(c_cause[4*gi +: 4]), .retire(retire[gi]),
+            .cur_pc(cur_pc[PCW*gi +: PCW]), .world_ns(world_ns[gi]),
+            .out_valid(out_valid[gi]), .out_data(out_data[64*gi +: 64])
+        );
+    end
+    endgenerate
+
+    assign halted  = |c_halted;
+    assign trapped = |c_trapped;
+    assign cause   = c_cause[4*lowest(c_trapped) +: 4];
+
+    cons64_gc #(.AW(AW), .NCPU(NCPU), .LINEARIZE(LINEARIZE), .CONCURRENT(CONCURRENT),
                 .GC_EAGER(GC_EAGER), .START_SHIFT(START_SHIFT)) gc (
         .clk(clk), .rst(rst),
-        .start(gc_start), .start_full(gc_full), .idle(gc_idle),
+        .start(start_now), .start_full(gc_full[asker]), .start_cpu(asker),
+        .idle(gc_idle),
         .go(gc_go), .done(gc_done), .lock(g_lock),
-        .core_we(c_own && c_we && !mem_stall), .core_addr(c_addr),
-        .bar_req(bar_req), .bar_word(bar_word),
-        .bar_done(bar_done), .bar_res(bar_res), .cur_space(gc_space),
+        .core_we(c_any && m_we && !mem_stall), .core_addr(m_addr),
+        .bar_req(|bar_req), .bar_word(bar_word[64*bar_pick +: 64]),
+        .bar_take(g_bar_take), .bar_done(g_bar_done), .bar_res(bar_res),
+        .cur_space(gc_space),
         .alloc_ptr(alloc_ptr), .alloc_full(alloc_full), .alloc_low(alloc_low),
         .want(gc_want), .slow(gc_slow),
-        .ulive(ulive), .reserve(reserve), .alloc_bump(alloc_bump),
-        .alloc_mid(c_alloc), .core_stall(c_stall),
+        .ulive(ulive), .reserve(c_reserve[AW-1:0]), .alloc_bump(bump_any),
+        .alloc_mid(|c_alloc), .core_stall(1'b0),
         .stall(g_stall),
         .mem_addr(g_addr), .mem_re(g_re), .mem_we(g_we), .mem_wdata(g_wdata),
         .mem_rdata(mem_rdata),
         .mem_alloc(g_alloc), .mem_sec(g_sec),
-        .root_idx(root_idx), .root_rdata(root_rdata),
-        .root_we(root_we), .root_wdata(root_wdata),
+        .root_cpu(root_cpu), .root_idx(root_idx),
+        .root_rdata(root_rdata[64*root_cpu +: 64]),
+        .root_we(g_root_we), .root_wdata(root_wdata),
         .gc_count(gc_count), .cells_copied(cells_copied)
     );
 
@@ -165,10 +324,15 @@ module cons64_top #(
         .clk(clk), .rst(rst),
         .re(m_re), .we(m_we), .addr(m_addr), .wdata(m_wdata),
         .rdata(mem_rdata), .stall(mem_stall),
-        .is_gc(!c_own), .pc(cur_pc),
+        .is_gc(!c_any), .pc(m_pc),
         .l1_acc(l1_acc), .l1_miss(l1_miss),
         .l2_acc(l2_acc), .l2_miss(l2_miss),
         .l3_acc(l3_acc), .l3_miss(l3_miss),
         .pf_issued(pf_issued), .pf_used(pf_used)
     );
+    generate
+    if (NCPU > 1) begin : g_spare
+        wire unused = &{1'b0, c_reserve[AW*NCPU-1:AW]};
+    end
+    endgenerate
 endmodule

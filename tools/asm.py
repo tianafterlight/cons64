@@ -10,7 +10,8 @@ TAGS = {"fixnum": 0, "cons": 1, "nil": 2, "symbol": 3, "sym": 3, "code": 4,
         "scons": 5}
 # Special registers, read with mfs and written with mts (secure world only).
 SPECIALS = {"epc": 0, "cause": 1, "kstate": 2, "timer": 3, "seclimit": 4,
-            "reserve": 5, "ulive": 6}
+            "reserve": 5, "ulive": 6, "cpu": 7, "ncpu": 8, "boot": 9, "kick": 10,
+            "wait": 11}
 REG_ALIASES = {"zero": 0, "nil": 0, "lr": 14, "sp": 15}
 
 # mnemonic -> (opcode, operand format)
@@ -47,6 +48,9 @@ OPS = {
     "getu":   (0x1D, "rd,ra"),       # rd = normal-world register ra
     "setu":   (0x1E, "rd,ra"),       # normal-world register rd = ra
     "out":    (0x1F, "ra"),
+    # Either world: exchange rd with the car of the cell ra points to, as one
+    # step no other processor can come between.
+    "xchg":   (0x20, "rd,ra"),
 }
 
 # The stack is an ordinary list held in sp, so push and pop are just list

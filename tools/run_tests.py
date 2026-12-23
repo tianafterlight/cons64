@@ -31,8 +31,21 @@ must not be able to tell. A test that sets CONCURRENT is not varied this way.
 With the collector that stops the processor, timing decides nothing, so
 there a cache configuration must also leave the number of collections, the
 cells copied and the layout of the lists exactly as they were.
+
+Every test is also run on hardware with more processors (CORE_CONFIGS). A
+program that starts none of them must not be able to tell they are there.
+Under the kernel they are all used, and then timing decides which process
+runs when: what each process ends with must stay the same, but not the order
+they end in, nor how many instructions it took. The same goes for a test
+that sets NCPU itself and starts the other processors by hand. A test whose
+answer depends on which process runs first says `; cores: 1` and is left
+alone.
+
+Tests run several at a time; CONS64_JOBS sets how many (default: one for
+each processor of this computer, at most 8).
 """
 import glob
+import multiprocessing
 import os
 import re
 import subprocess
@@ -74,6 +87,14 @@ GC_CONFIGS = [
     ("collector stops the processor, tiny caches",
      dict(CACHE_CONFIGS[1][1], CONCURRENT=0)),
 ]
+# More processors. None may change what a program computes either.
+CORE_CONFIGS = [
+    ("2 processors", {"NCPU": 2, "CACHE": 0}),
+    ("4 processors", {"NCPU": 4, "CACHE": 0}),
+    ("2 processors, collector stops them", {"NCPU": 2, "CONCURRENT": 0, "CACHE": 0}),
+    ("3 processors, collecting all the time, tiny caches",
+     dict(CACHE_CONFIGS[1][1], NCPU=3, GC_EAGER=1)),
+]
 # The last of those is also compared with the first of them, by STW_KEYS.
 STW_PAIR = ("collector stops the processor",
             "collector stops the processor, tiny caches")
@@ -82,6 +103,9 @@ STW_PAIR = ("collector stops the processor",
 # the printed value, not by the address.
 SAME_KEYS = ["halted", "trapped", "cause", "r1_tag", "r2_tag", "instrs",
              "r1_cells", "r2_cells", "kentries", "outs"]
+# When several processors run programs, timing decides how many instructions
+# it takes and in what order things happen. This much must still hold.
+RACE_KEYS = ["halted", "trapped", "cause", "r1_tag", "r2_tag"]
 # With the collector that stops the processor, a cache configuration must
 # also leave the collections themselves and the heap layout unchanged.
 STW_KEYS = ["r1_val", "r2_val", "gc", "copied", "r1_adj", "r2_adj"]
@@ -93,6 +117,7 @@ if os.environ.get("CONS64_QUICK"):
     # instead of four, and less patience with a design that hangs.
     CACHE_CONFIGS = CACHE_CONFIGS[1:2]
     GC_CONFIGS = GC_CONFIGS[:2]
+    CORE_CONFIGS = CORE_CONFIGS[1:2]
     CACHED_MAX_CYCLES = 6000000
     SIM_TIMEOUT = 150
 
@@ -141,10 +166,14 @@ def build_sim(params):
     srcs = [os.path.join(ROOT, "tb", "tb.v")] + RTL
     if (not os.path.exists(out)
             or any(os.path.getmtime(s) > os.path.getmtime(out) for s in srcs)):
-        cmd = ["iverilog", "-g2012", "-I", os.path.join(ROOT, "rtl"), "-o", out]
+        # Built under another name and moved into place, so that two runs
+        # that want the same simulator at once never see half of one.
+        part = "%s.%d.part" % (out, os.getpid())
+        cmd = ["iverilog", "-g2012", "-I", os.path.join(ROOT, "rtl"), "-o", part]
         for k, v in sorted(params.items()):
             cmd += ["-P", "tb.%s=%d" % (k, v)]
         subprocess.run(cmd + srcs, check=True)
+        os.replace(part, out)
     return out
 
 
@@ -202,11 +231,34 @@ def simulate_asm(text, symbols, params, name, max_cycles=None):
     return res, named(re.search(r"^VALUE (.*)$", out, re.M).group(1))
 
 
+def unordered(value):
+    """The items of a printed list, sorted: the same for two lists that
+    differ only in order. Anything else comes back as it is."""
+    if not (value.startswith("(") and value.endswith(")")):
+        return value
+    items, depth, word = [], 0, ""
+    for ch in value[1:-1]:
+        if ch.isspace() and depth == 0:
+            if word:
+                items.append(word)
+            word = ""
+            continue
+        depth += (ch == "(") - (ch == ")")
+        word += ch
+    if word:
+        items.append(word)
+    return sorted(items)
+
+
 def run_one(path):
     rel = os.path.relpath(path, os.path.join(ROOT, "tests"))
     shown = os.path.splitext(rel)[0]
     with open(path) as f:
-        params, checks, want_value, want_console = parse_header(f.read())
+        text = f.read()
+    params, checks, want_value, want_console = parse_header(text)
+    one_core = re.search(r"^\s*;+\s*cores:\s*1\s*$", text, re.M) is not None
+    # Does timing decide the order of events in the first run itself?
+    racing = params.get("NCPU", 1) > 1
     pinned = "CACHE" in params
     name = shown.replace(os.sep, "_")
     try:
@@ -236,7 +288,9 @@ def run_one(path):
         ok = {"==": got == want, ">=": got >= want, "<=": got <= want}[op]
         if not ok:
             problems.append("%s: wanted %s %d, got %d" % (key, op, want, got))
-    if want_value is not None and value != want_value:
+    if want_value is not None and (
+            unordered(value) != unordered(want_value) if racing and path.endswith(".os")
+            else value != want_value):
         problems.append("value: wanted %s, got %s" % (want_value, value))
     if path.endswith(".lisp") and res["halted"]:
         # Independent check: the reference interpreter must agree.
@@ -252,7 +306,15 @@ def run_one(path):
     if "CONCURRENT" not in params and "GC_EAGER" not in params:
         variants += [(label, cfg) for label, cfg in GC_CONFIGS
                      if not (pinned and cfg.get("CACHE", 0) != params["CACHE"])]
+    if "NCPU" not in params and not one_core:
+        variants += [(label, cfg) for label, cfg in CORE_CONFIGS
+                     if not (pinned and cfg.get("CACHE", 0) != params["CACHE"])
+                     and not any(k in params for k in ("CONCURRENT", "GC_EAGER")
+                                 if k in cfg)]
     for where, cfg in variants:
+        # Several processors all running programs: only under the kernel,
+        # or when the test starts them itself.
+        race = racing or (cfg.get("NCPU", 1) > 1 and path.endswith(".os"))
         try:
             res2, value2 = simulate(path, dict(params, **cfg), name, CACHED_MAX_CYCLES)
         except RuntimeError as e:
@@ -273,24 +335,25 @@ def run_one(path):
         if res2["sec_fail"] and not any(c[0] == "sec_fail" for c in checks):
             problems.append("%s: the normal world reached secure memory %d time(s)"
                             % (where, res2["sec_fail"]))
-        if res2["console"] != res["console"]:
+        if (sorted(res2["console"]) if race else res2["console"]) != (
+                sorted(res["console"]) if race else res["console"]):
             problems.append("%s: console is %s, but %s in the first run"
                             % (where, res2["console"], res["console"]))
-        keys = list(SAME_KEYS)
+        keys = list(RACE_KEYS if race else SAME_KEYS)
         keys += [r + "_val" for r in ("r1", "r2")
                  if res[r + "_tag"] not in POINTER_TAGS]
-        if stw:
+        if stw and not race and "NCPU" not in cfg:
             keys += [k for k in STW_KEYS if k not in keys]
         for key in keys:
             if res2[key] != res[key]:
                 problems.append("%s: %s is %d, but %d in the first run"
                                 % (where, key, res2[key], res[key]))
-        if value2 != value:
+        if (unordered(value2) != unordered(value)) if race else (value2 != value):
             problems.append("%s: value is %s, but %s in the first run"
                             % (where, value2, value))
         if where == STW_PAIR[0]:
             stw_first = res2
-        if where == STW_PAIR[1] and stw_first is not None:
+        if where == STW_PAIR[1] and stw_first is not None and not race:
             for key in STW_KEYS:
                 if res2[key] != stw_first[key]:
                     problems.append("%s: %s is %d, but %d without caches"
@@ -307,8 +370,9 @@ def main():
     failed = 0
     print("%-20s %-5s %8s %8s %5s %9s %8s %9s" % (
         "test", "", "cycles", "instrs", "gcs", "gc cycles", "max wait", "cached"))
-    for path in tests:
-        name, ok, problems, res = run_one(path)
+    jobs = int(os.environ.get("CONS64_JOBS", min(8, os.cpu_count() or 1)))
+    pool = multiprocessing.Pool(max(1, jobs))
+    for name, ok, problems, res in pool.imap(run_one, tests):
         print("%-20s %-5s %8s %8s %5s %9s %8s %9s" % (
             name, "PASS" if ok else "FAIL", res.get("cycles", "-"),
             res.get("instrs", "-"), res.get("gc", "-"), res.get("gc_cycles", "-"),

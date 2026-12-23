@@ -765,8 +765,9 @@ class FnCompiler:
     def finish(self):
         if self.name is None:
             end = {"bare": ["    halt"],
-                   # the kernel's start-up code ends by entering a program
-                   "kernel": ["    eret"],
+                   # the kernel's start-up code ends the way every visit to
+                   # the kernel does: tools/osbuild.py supplies kernel_exit
+                   "kernel": ["    jmp kernel_exit"],
                    # a program ends by giving its value to the kernel
                    "user": ["    mov r2, r1", "    li r1, 0", "    svc", "    halt"],
                    }[self.c.mode]

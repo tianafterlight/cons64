@@ -9,6 +9,12 @@
 ; assembly routines, declared below, that need instructions Lisp does not
 ; have: saving and restoring a program's registers, and the table of
 ; programs built into the image.
+;
+; The machine may have several processors. They all run this kernel, one at
+; a time: the entry code takes a lock before anything here runs and gives it
+; up on the way out, so nothing below has to think about two processors
+; changing the kernel's lists at once. What it does have to think about is
+; that a process may be running on another processor right now.
 
 (extern save-context ())        ; -> the running program's registers and where it stopped
 (extern restore-context (ctx))  ; put a saved context back, ready to resume
@@ -17,17 +23,39 @@
 (extern quantum ())             ; -> instructions a program runs before the timer stops it
 (extern collect ())             ; run the collector now
 (extern user-live ())           ; -> cells the program's registers reached at the last collection
+(extern cpu ())                 ; -> this processor's number, from 0
+(extern current ())             ; -> the process this processor is running, or nil
+(extern set-current (p))
+(extern ncpu ())                ; -> how many processors there are
+(extern start-cpus ())          ; start the other processors; each begins in (dispatch)
+(extern kick ())                ; interrupt the other processors
+(extern idle ())                ; give up the lock for a moment, then take it again
+(extern sleep ())               ; give up the lock until another processor interrupts this one
 
 ; ---- kernel state ----
-; One secure list, held in the KSTATE register: (current ready finished).
+; One secure list, held in the KSTATE register, which the processors share:
+; (running ready finished lock stopping).
+;   running   one place for each processor: the process it is running, or nil
+;   ready     the processes waiting for a processor
+;   finished  how each process that is over ended
+;   lock      the entry code's; see tools/osbuild.py
+;   stopping  t while one processor needs all the others to stop running
+;             programs; see "running out of memory"
 ; A process is the list (id context mailbox).
 
-(defun current () (car (kstate)))
+(defun running () (car (kstate)))
 (defun ready () (cadr (kstate)))
 (defun finished () (caddr (kstate)))
-(defun set-current (p) (rplaca (kstate) p))
+(defun stopping () (car (cddr (cddr (kstate)))))
 (defun set-ready (q) (rplaca (cdr (kstate)) q))
 (defun set-finished (f) (rplaca (cddr (kstate)) f))
+(defun set-stopping (v) (rplaca (cddr (cddr (kstate))) v))
+
+; Is any processor running a process?
+(defun busy (l)
+  (cond ((null l) nil)
+        ((car l) t)
+        (t (busy (cdr l)))))
 
 (defun append1 (l x)
   (if (null l) (list x) (cons (car l) (append1 (cdr l) x))))
@@ -52,18 +80,33 @@
 
 ; ---- scheduling: round robin ----
 
-; Run the process at the head of the ready queue. When none is left the
-; machine stops, and its value is what every process ended with, in the
-; order they ended.
+; Nothing for this processor to run just now. It forgets the registers of
+; the program it ran last, so that they keep nothing alive, and sleeps
+; outside the kernel until another processor interrupts it. Then it looks
+; again. Nothing is lost by sleeping: a process only ever joins the ready
+; queue on a processor that takes one from it straight away, except when
+; the processors are told to stop, and that ends with an interrupt.
+(defun stand-by ()
+  (set-current nil)
+  (clear-user-regs)
+  (sleep)
+  (dispatch))
+
+; Run the process at the head of the ready queue. When none is left and no
+; processor is running one, the machine stops, and its value is what every
+; process ended with, in the order they ended.
 (defun dispatch ()
   (let ((q (ready)))
-    (if (null q)
-        (halt (reverse-onto (finished) nil))
-        (progn
-          (set-current (car q))
-          (set-ready (cdr q))
-          (restore-context (cadr (car q)))
-          (set-timer (quantum))))))
+    (cond ((stopping) (stand-by))
+          ((null q)
+           (set-current nil)
+           (if (busy (running))
+               (stand-by)
+               (halt (reverse-onto (finished) nil))))
+          (t (set-current (car q))
+             (set-ready (cdr q))
+             (restore-context (cadr (car q)))
+             (set-timer (quantum))))))
 
 ; The running process goes to the back of the queue.
 (defun preempt ()
@@ -90,6 +133,13 @@
 ; When memory runs out the kernel weighs them all and ends the heaviest.
 ; If that is not the one that asked, the one that asked goes to the front
 ; of the queue and asks again.
+;
+; A process can only be weighed on the processor doing the weighing, so the
+; others must first stop running programs. This processor says so
+; (`stopping`), interrupts them, and waits. Each of the others arrives in the
+; kernel, puts its process back in the queue and stands by. When a second
+; processor runs out of memory meanwhile, its process just goes to the front
+; of the queue: it will ask again if the first one's remedy was not enough.
 
 (defun weigh (p)
   (restore-context (cadr p))
@@ -104,25 +154,45 @@
             (heaviest (cdr l) (car l) w)
             (heaviest (cdr l) best weight)))))
 
+(defun quiet ()
+  (if (busy (running))
+      (progn (idle) (quiet))
+      nil))
+
 (defun out-of-memory ()
-  (let* ((me (current))
-         (mine (user-live)))           ; the collector ran just before the fault
+  (let ((me (current)))
     (rplaca (cdr me) (save-context))
-    (let ((victim (heaviest (ready) me mine)))
-      (set-current nil)
-      (clear-user-regs)
-      (record (car victim) 2 t)
-      (if (eq victim me)
-          nil
-          (set-ready (cons me (without victim (ready)))))
-      (dispatch))))
+    (set-current nil)
+    (clear-user-regs)
+    (set-ready (cons me (ready)))
+    (if (stopping)
+        (dispatch)
+        (progn
+          (set-stopping t)
+          (kick)
+          (quiet)
+          (let* ((q (ready))
+                 (victim (heaviest (cdr q) (car q) (weigh (car q)))))
+            (clear-user-regs)
+            (record (car victim) 2 t)
+            (set-ready (without victim (ready)))
+            (set-stopping nil)
+            (kick)                      ; the others may run programs again
+            (dispatch))))))
 
 ; ---- messages ----
 ; A mailbox is a queue of whatever values were sent. The kernel never looks
 ; inside a message.
 
+(defun find-running (id l)
+  (cond ((null l) nil)
+        ((and (car l) (eq (car (car l)) id)) (car l))
+        (t (find-running id (cdr l)))))
+
+; The process may be waiting, or running on any processor.
 (defun deliver (to msg)
-  (let ((p (if (eq to (car (current))) (current) (find to (ready)))))
+  (let ((p (let ((r (find-running to (running))))
+             (if r r (find to (ready))))))
     (if (null p)
         nil
         (progn (rplaca (cddr p) (append1 (caddr p) msg)) t))))
@@ -182,5 +252,10 @@
       (cons (list id (make-context (car entries)) nil)
             (make-processes (cdr entries) (+ id 1)))))
 
-(set-kstate (list nil (make-processes (program-table) 1) nil))
+(defun make-places (n)
+  (if (eq n 0) nil (cons nil (make-places (- n 1)))))
+
+; The lock starts out taken: this processor is in the kernel.
+(set-kstate (list (make-places (ncpu)) (make-processes (program-table) 1) nil t nil))
+(start-cpus)
 (dispatch)
