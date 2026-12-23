@@ -3,8 +3,9 @@
 A small operating system for cons64, written in the project's own Lisp. It
 runs several programs at once, takes the processor away from each in turn,
 passes messages between them, and keeps its own data where no program can
-reach it. The source is [os/kernel.lisp](../os/kernel.lisp): 111 lines of code,
-and as many again of comments.
+reach it. On a machine with several processors it runs the programs side by
+side. The source is [os/kernel.lisp](../os/kernel.lisp): about 150 lines of
+code, and nearly as many again of comments.
 
 It is a single address space system in the style of the Lisp machines'
 own: there are no page tables and no per-process memory. What keeps things
@@ -42,6 +43,18 @@ prints how each one ended, in the order they ended: `((1 a) (2 b))`.
 | `; quantum: N` | 200 | instructions a program runs before the timer hands the processor to the next |
 | `; reserve: N` | 256 | heap words kept back for the kernel |
 | `; param: AW=N` | 12 | any hardware parameter, as in other tests |
+| `; param: NCPU=N` | 1 | how many processors the machine has |
+
+The same system runs on any number of processors without being rebuilt: the
+kernel asks the hardware how many there are.
+
+```bash
+python3 tools/run.py tests/os/preempt.os NCPU=2
+```
+
+With two processors each program has one to itself. The output is still
+interleaved, now by the two running at once, and the list at the end is in
+whatever order they happened to finish.
 
 `;;; program asm` starts a program written in assembly; it begins at the
 label `main`.
@@ -96,9 +109,10 @@ the address where the programs begin.
 
 **Kernel data.** In kernel mode the compiler emits `scons` for every cell,
 including every stack frame, so everything the kernel builds is in secure
-memory. Its state is one list, kept in the `kstate` special register:
-the running process, the queue of ready ones, and the record of finished
-ones. A process is a number, a saved context and a mailbox.
+memory. Its state is one list, kept in the `kstate` special register, which
+all processors share: the process each processor is running, the queue of
+ready ones, the record of finished ones, a lock, and a flag used when
+memory runs out. A process is a number, a saved context and a mailbox.
 
 **A context** is a list of the program's fifteen registers and the address
 to resume at. Saving one is fifteen `getu` instructions and sixteen cells;
@@ -108,12 +122,38 @@ restoring is fifteen `setu`.
 running program's context, puts it at the back of the queue, and restores
 the one at the front.
 
+**Several processors.** There is one queue, and every processor takes from
+it. A program interrupted on one processor resumes on whichever asks next,
+which is usually another: a context is a list in the shared heap and fits
+any of them. Only one processor is in the kernel at a time. The entry code
+takes a lock before any Lisp runs and the exit code gives it back; the lock
+is a cell in the kernel's state and is taken with `xchg`, the hardware's
+one atomic instruction. A processor that finds the lock taken stays off
+the memory for sixteen instructions before it looks again, because the
+processor inside needs the memory to get out. So the kernel is written as
+if there were one processor, with two exceptions: a message may be for a
+process that is running somewhere else right now, and running out of
+memory, below. A processor that finds the queue empty while others are
+still busy goes to sleep with `wait` and costs nothing until it is woken.
+When the queue is empty and no processor is running anything, the one that
+notices stops the machine.
+
 **Running out of memory.** The heap is shared, so the program that asks for
 the cell that is not there may not be the one that filled the heap. The
 kernel finds out who did. For each process it puts the saved registers in
 place, runs the collector, and reads how many cells those registers
 reached. It ends the heaviest. If that was not the program that asked, the
 one that asked goes to the front of the queue and repeats its `cons`.
+
+With several processors the other programs are running while this
+happens, and a program can only be weighed where its registers can be put
+in place. So the processor that ran out first says so in the kernel's
+state and interrupts the others with `kick`. Each of them comes into the
+kernel, puts its program back in the queue and sleeps. When none is running
+a program any more, the first one weighs them all, ends the heaviest, and
+kicks the others awake. If a second processor runs out of memory in the
+meantime, its program simply joins the queue at the front, to ask again
+once the first one's remedy has had its chance.
 
 **Untrusted arguments.** System call arguments can be anything. The kernel
 only ever compares them with `eq`, which cannot fault, and checks the tag of
@@ -126,8 +166,14 @@ only compute, the system call with one program and the timer off:
 
 | | Instructions in the kernel | Clock cycles, ideal heap | Clock cycles, caches as shipped |
 |---|---|---|---|
-| Timer interrupt and switch to the next program | 243 | about 420 | about 1,350 |
-| `(getpid)`, over an ordinary function call | 66 | about 95 | about 183 |
+| Timer interrupt and switch to the next program | 274 | about 480 | about 1,520 |
+| `(getpid)`, over an ordinary function call | 87 | about 130 | about 175 |
+
+These are for one processor. About thirty instructions of the switch and
+twenty of the call are what it costs to be ready for more: taking and
+giving back the lock, and finding this processor's place in the kernel's
+state. Before the kernel knew about several processors the figures were 243
+and 66.
 
 The cycle counts include the collections the kernel's own allocation
 causes. A switch is expensive because a saved register costs a cell, like
@@ -135,14 +181,26 @@ everything else on this machine.
 
 Those collections now run in the background, and the kernel is no more
 exempt from waiting for the collector than a program is. In the switch
-measurement the longest the processor was held at one time was 74 cycles
-with the ideal heap and about 350 behind the caches. With the collector
-that stops the processor (`CONCURRENT=0`) it was 898 and 3,806, for much
-the same totals: about 440 and 1,330 cycles per switch.
+measurement the longest the processor was held at one time was 77 cycles
+with the ideal heap and about 460 behind the caches. With the collector
+that stops the processor (`CONCURRENT=0`) it was 804 and 3,473, for much
+the same totals: about 490 and 1,390 cycles per switch.
+
+What more processors buy depends on what the programs do, and for programs
+that allocate it is little or nothing: see
+[the measurements](../README.md#more-processors). One number from there
+belongs here. With a time slice of 200 instructions the kernel is about
+half of everything the machine executes, and the kernel is the part only
+one processor can be in.
 
 ## Limits
 
-- One processor, and the kernel cannot be interrupted.
+- One lock around the whole kernel, so one processor in it at a time, and
+  the kernel cannot be interrupted. A processor that finds the lock taken
+  spins.
+- With several processors the order in which programs end, and in which
+  their output appears, depends on timing. What each one computes does not.
+- A program cannot ask for a processor of its own or to stay on one.
 - The console is output only. There is no input, no storage and no other
   device.
 - Programs are fixed when the image is built. There is no loader and no way
@@ -151,6 +209,7 @@ the same totals: about 440 and 1,330 cycles per switch.
 - Memory is shared and unmetered until it runs out. A message shares the
   cells it points to between sender and receiver.
 - The out-of-memory decision costs one full collection per process, and
-  each of those stops the processor.
+  each of those stops every processor. So does the decision itself: the
+  other processors run nothing until it is made.
 - The kernel is checked by tests and by random testing, not proved. See the
   Verification section of [ARCHITECTURE.md](ARCHITECTURE.md#verification).

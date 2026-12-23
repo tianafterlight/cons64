@@ -18,11 +18,22 @@
 // still points into the old half of the heap is not put in a register. The
 // core hands it to the collector and waits for the pointer to the moved
 // cell. Registers therefore only ever hold pointers into the new half.
+//
+// There may be several of these cores on one heap (see cons64_top.v). Each
+// has its own registers, program counter, world, EPC, CAUSE and timer. The
+// kernel's root pointer KSTATE, SECLIMIT and RESERVE are shared: every core
+// keeps a copy, and a write by one reaches them all in the same cycle. Core 0
+// starts at reset. The others wait until some core writes a code address to
+// the BOOT special register, and start there, in the secure world. `hold`
+// stops a core before its next instruction, so that a collection can start
+// with every core between instructions. XCHG is the atomic instruction.
 `include "cons64_defs.vh"
 
 module cons64_core #(
     parameter AW  = 12,   // heap address width (words)
     parameter PCW = 14,   // code address width, must be <= 14
+    parameter CPU  = 0,   // this processor's number
+    parameter NCPU = 1,   // how many processors share the heap
     parameter VECTOR    = 1,  // where the normal world enters the secure world
     // For testing the two protection checks separately. Bit 0: the core
     // refuses to dereference a secure pointer in the normal world. Bit 1 is
@@ -55,8 +66,9 @@ module cons64_core #(
     output wire [AW-1:0]  reserve,
     output reg            alloc_bump,
     // collector control
-    output reg            gc_start,
+    output reg            gc_start,   // held until `gc_ack`
     output reg            gc_full,    // ... a collection that holds the core until it ends
+    input  wire           gc_ack,     // the collection asked for starts this cycle
     input  wire           gc_idle,    // no collection is in progress
     input  wire           gc_go,      // the core may run again
     input  wire           gc_want,    // room is short: start a background collection
@@ -68,6 +80,19 @@ module cons64_core #(
     output wire [63:0]    bar_word,
     input  wire           bar_done,
     input  wire [63:0]    bar_res,
+    // the other processors
+    input  wire           hold,       // do not begin another instruction
+    output wire           parked,     // stopped between two instructions
+    output wire           mem_lock,   // in the middle of XCHG: the memory may
+                                      // serve no other processor
+    // A special register this core writes, and what every core writes,
+    // this one included.
+    output wire               spw_we,
+    output wire [3:0]         spw_idx,
+    output wire [63:0]        spw_data,
+    input  wire [NCPU-1:0]    spi_we,
+    input  wire [4*NCPU-1:0]  spi_idx,
+    input  wire [64*NCPU-1:0] spi_data,
     // collector access to the GC roots: both worlds' registers (0..31)
     // and the KSTATE special register (32)
     input  wire [5:0]     root_idx,
@@ -94,7 +119,9 @@ module cons64_core #(
                S_HALT   = 4'd6,
                S_TRAP   = 4'd7,
                S_BAR    = 4'd8,   // waiting for the collector to redirect a loaded pointer
-               S_GCIDLE = 4'd9;   // waiting for a background collection to end
+               S_GCIDLE = 4'd9,   // waiting for a background collection to end
+               S_PARK   = 4'd10,  // not started yet
+               S_XW     = 4'd11;  // XCHG: write the register into the cell
 
     // why this instruction started a collection
     localparam W_ALLOC = 2'd0,    // no room for a cell
@@ -102,6 +129,10 @@ module cons64_core #(
                W_BG    = 2'd2;    // room is getting short
 
     localparam [AW-1:0] A_ONE = {{(AW-1){1'b0}}, 1'b1};
+    localparam [31:0]   CPU_I  = CPU;
+    localparam [31:0]   NCPU_I = NCPU;
+    localparam [59:0]   CPU_W  = {28'd0, CPU_I};
+    localparam [59:0]   NCPU_W = {28'd0, NCPU_I};
 
     reg [3:0]     state, nstate;
     reg [PCW-1:0] pc;
@@ -176,6 +207,7 @@ module cons64_core #(
     reg [PCW-1:0]  kepc;
     reg            do_eret, do_out;
     reg            sp_we;      // write special register `rd` with va
+    reg            woke;       // a wait for an interrupt ends
     reg            pacing;     // a CONS is waiting for the collector to catch up
 
     // Fetch the successor as the current instruction commits. Otherwise,
@@ -211,12 +243,16 @@ module cons64_core #(
         do_eret       = 1'b0;
         do_out        = 1'b0;
         sp_we         = 1'b0;
+        woke          = 1'b0;
 
         case (state)
         S_FETCH: nstate = S_EXEC;
 
         S_EXEC: begin
-            if (ns && tpend) begin
+            if (hold) begin
+                // Another processor is starting a collection, or the
+                // machine has stopped: wait here, between instructions.
+            end else if (ns && tpend) begin
                 // Timer interrupt, taken between instructions.
                 kenter = 1'b1; kcause = `CAUSE_TIMER;
             end else if (ns == in_sec) begin
@@ -246,6 +282,8 @@ module cons64_core #(
                 `SP_SECLIMIT: rd_wdata = {`TAG_FIXNUM, {(59-PCW){1'b0}}, seclimit};
                 `SP_RESERVE:  rd_wdata = {`TAG_FIXNUM, {(60-AW){1'b0}}, reserve_r};
                 `SP_ULIVE:    rd_wdata = {`TAG_FIXNUM, {(60-AW){1'b0}}, ulive};
+                `SP_CPU:      rd_wdata = {`TAG_FIXNUM, CPU_W};
+                `SP_NCPU:     rd_wdata = {`TAG_FIXNUM, NCPU_W};
                 default: begin
                     rd_we = 1'b0; fin = 1'b0;
                     trap = 1'b1; trap_cause = `CAUSE_ILLEGAL;
@@ -253,12 +291,18 @@ module cons64_core #(
                 endcase
             end
             `OP_MTS: begin
-                if (rd == `SP_KSTATE ||
-                    (rd == `SP_EPC && ta == `TAG_CODE) ||
+                if (rd == `SP_WAIT) begin
+                    // Stay on this instruction until an interrupt is
+                    // pending, and take it as the wake-up: an idle
+                    // processor uses no memory and no kernel time.
+                    if (tpend) begin woke = 1'b1; fin = 1'b1; end
+                end else
+                if (rd == `SP_KSTATE || rd == `SP_KICK ||
+                    ((rd == `SP_EPC || rd == `SP_BOOT) && ta == `TAG_CODE) ||
                     ((rd == `SP_TIMER || rd == `SP_SECLIMIT || rd == `SP_RESERVE)
                      && ta == `TAG_FIXNUM)) begin
                     sp_we = 1'b1; fin = 1'b1;
-                end else if (rd == `SP_EPC || rd == `SP_TIMER ||
+                end else if (rd == `SP_EPC || rd == `SP_BOOT || rd == `SP_TIMER ||
                              rd == `SP_SECLIMIT || rd == `SP_RESERVE) begin
                     trap = 1'b1; trap_cause = `CAUSE_TYPE;
                 end else begin trap = 1'b1; trap_cause = `CAUSE_ILLEGAL; end
@@ -321,13 +365,17 @@ module cons64_core #(
                 if (full_now) begin
                     if (gc_idle) begin
                         gc_start = 1'b1; gc_full = 1'b1;
-                        gc_why_n = W_ALLOC;
-                        nstate = S_GCWAIT;
+                        if (gc_ack) begin
+                            gc_why_n = W_ALLOC;
+                            nstate = S_GCWAIT;
+                        end
                     end else nstate = S_GCIDLE;
                 end else if (gc_want) begin
                     gc_start = 1'b1;
-                    gc_why_n = W_BG;
-                    nstate = S_GCWAIT;
+                    if (gc_ack) begin
+                        gc_why_n = W_BG;
+                        nstate = S_GCWAIT;
+                    end
                 end else if (gc_slow) begin
                     // Let the collector catch up; ask again next cycle.
                     pacing = 1'b1;
@@ -418,9 +466,26 @@ module cons64_core #(
             `OP_GC: begin
                 if (gc_idle) begin
                     gc_start = 1'b1; gc_full = 1'b1;
-                    gc_why_n = W_EXPL;
-                    nstate = S_GCWAIT;
+                    if (gc_ack) begin
+                        gc_why_n = W_EXPL;
+                        nstate = S_GCWAIT;
+                    end
                 end else nstate = S_GCIDLE;
+            end
+
+            // Exchange rd with the car of the cell ra points to. From the
+            // read to the write the memory serves no other processor, so of
+            // two processors exchanging with the same cell, one sees what
+            // the other left. The value read goes through the read barrier
+            // like any other.
+            `OP_XCHG: begin
+                if (a_cell) begin
+                    mem_re = 1'b1; mem_addr = pa[AW-1:0];
+                    if (mem_fault) begin trap = 1'b1; trap_cause = `CAUSE_PROT; end
+                    else nstate = S_LOAD;
+                end else if (ta == `TAG_SCONS) begin
+                    trap = 1'b1; trap_cause = `CAUSE_PROT;
+                end else begin trap = 1'b1; trap_cause = `CAUSE_TYPE; end
             end
 
             default: begin trap = 1'b1; trap_cause = `CAUSE_ILLEGAL; end
@@ -432,6 +497,8 @@ module cons64_core #(
         S_LOAD: begin
             if (load_old) begin
                 bar_req = 1'b1; nstate = S_BAR;
+            end else if (op == `OP_XCHG) begin
+                nstate = S_XW;
             end else begin
                 rd_we = 1'b1; rd_wdata = mem_rdata; fin = 1'b1;
             end
@@ -440,9 +507,18 @@ module cons64_core #(
         S_BAR: begin
             bar_req = 1'b1;
             if (bar_done) begin
-                rd_we = 1'b1; rd_wdata = bar_res; fin = 1'b1;
+                if (op == `OP_XCHG) nstate = S_XW;
+                else begin rd_we = 1'b1; rd_wdata = bar_res; fin = 1'b1; end
             end
         end
+
+        // The second half of XCHG. `bar_hold` has the value that was read.
+        S_XW: begin
+            mem_we = 1'b1; mem_addr = pa[AW-1:0]; mem_wdata = vd;
+            rd_we = 1'b1; rd_wdata = bar_hold; fin = 1'b1;
+        end
+
+        S_PARK: nstate = S_PARK;
 
         S_CONS2: begin
             mem_we = 1'b1; mem_addr = alloc_ptr | A_ONE; mem_wdata = vb;
@@ -487,10 +563,10 @@ module cons64_core #(
         if (kenter) nstate = S_FETCH;
     end
 
-    integer i;
+    integer i, j;
     always @(posedge clk) begin
         if (rst) begin
-            state       <= S_FETCH;
+            state       <= (CPU == 0) ? S_FETCH : S_PARK;
             pc          <= {PCW{1'b0}};
             cause       <= `CAUSE_NONE;
             gc_why      <= W_ALLOC;
@@ -504,10 +580,12 @@ module cons64_core #(
             seclimit    <= {1'b1, {PCW{1'b0}}};   // everything is secure code
             reserve_r   <= {AW{1'b0}};
             for (i = 0; i < 32; i = i + 1) regs[i] <= `WORD_NIL;
-        end else if (!stall) begin
+        end else begin
+          if (!stall) begin
             state       <= nstate;
             gc_why      <= gc_why_n;
             if (state == S_LOAD) bar_hold <= mem_rdata;
+            if (state == S_BAR && bar_done) bar_hold <= bar_res;
             if (kenter) begin
                 ns     <= 1'b0;
                 ecause <= kcause;
@@ -519,6 +597,7 @@ module cons64_core #(
             end
             if (trap && !ns) cause <= trap_cause;
             if (do_eret) ns <= 1'b1;
+            if (woke) tpend <= 1'b0;
 
             // The timer counts instructions the normal world completes, not
             // clock cycles, so cache misses and collections do not change
@@ -531,10 +610,7 @@ module cons64_core #(
             if (sp_we) begin
                 case (rd)
                 `SP_EPC:      epc       <= pa[PCW-1:0];
-                `SP_KSTATE:   kstate    <= va;
                 `SP_TIMER:    begin timer <= pa[31:0]; tpend <= 1'b0; end
-                `SP_SECLIMIT: seclimit  <= pa[PCW:0];
-                `SP_RESERVE:  reserve_r <= pa[AW-1:0];
                 default: ;
                 endcase
             end
@@ -545,6 +621,29 @@ module cons64_core #(
             end else if (rd_we && rd != 4'd0) begin
                 regs[{rd_user | ns, rd}] <= rd_wdata;
             end
+          end
+
+          // What the processors wrote to the shared special registers this
+          // cycle, this one included; it reaches a core even while that core
+          // is waiting for the memory. Of two writes to one register in the
+          // same cycle, the lower-numbered processor's is the one that
+          // stays. KICK and BOOT are signals, not registers: KICK interrupts
+          // every other processor, and BOOT starts those still waiting.
+          for (j = NCPU - 1; j >= 0; j = j - 1) begin
+              if (spi_we[j]) begin
+                  case (spi_idx[4*j +: 4])
+                  `SP_KSTATE:   kstate    <= spi_data[64*j +: 64];
+                  `SP_SECLIMIT: seclimit  <= spi_data[64*j +: PCW+1];
+                  `SP_RESERVE:  reserve_r <= spi_data[64*j +: AW];
+                  `SP_KICK:     if (j != CPU) tpend <= 1'b1;
+                  `SP_BOOT:     if (state == S_PARK) begin
+                                    state <= S_FETCH;
+                                    pc    <= spi_data[64*j +: PCW];
+                                end
+                  default: ;
+                  endcase
+              end
+          end
         end
     end
 
@@ -552,6 +651,13 @@ module cons64_core #(
     assign bar_word   = (state == S_LOAD) ? mem_rdata : bar_hold;
     assign gc_waiting = (state == S_GCWAIT) || (state == S_GCIDLE) || (state == S_BAR) ||
                         pacing;
+    assign parked     = ((state == S_EXEC) && hold) || (state == S_PARK) ||
+                        (state == S_HALT) || (state == S_TRAP);
+    assign mem_lock   = (op == `OP_XCHG) &&
+                        ((state == S_LOAD) || (state == S_BAR) || (state == S_XW));
+    assign spw_we     = sp_we && !stall;
+    assign spw_idx    = rd;
+    assign spw_data   = va;
     assign halted     = (state == S_HALT);
     assign trapped    = (state == S_TRAP);
     assign retire     = fin && !stall;

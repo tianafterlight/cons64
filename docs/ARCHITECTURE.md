@@ -29,6 +29,9 @@ The registers of both worlds, and the `kstate` special register, are the
 garbage collector's only roots. Because they are tagged, the collector knows
 exactly which ones hold pointers.
 
+A machine built with more than one processor has these registers once for
+each; see [Several processors](#several-processors).
+
 ## Instructions
 
 Instructions are 32 bits. Code lives in a separate ROM of up to 16384 words.
@@ -75,6 +78,7 @@ Instructions are 32 bits. Code lives in a separate ROM of up to 16384 words.
 | 1D | `getu rd, ra` | rd = the normal world's register ra |
 | 1E | `setu rd, ra` | the normal world's register rd = ra |
 | 1F | `out ra` | send ra to the console |
+| 20 | `xchg rd, ra` | exchange rd with the car of the cell in ra, as one step that no other processor can come between |
 
 Opcodes 18 and 1A to 1F, and `halt`, work only in the secure world.
 
@@ -127,6 +131,7 @@ results. Operand tag checks run in the execute stage alongside the operation.
 | `car` or `cdr` of NIL | 1 |
 | `car` or `cdr` of a cons, or `cons` without collection | 2 |
 | `car` or `cdr` that loads a pointer into the old space, during a background collection | 2, plus 3 to 6 for the collector to redirect it, after it finishes the step it is on |
+| `xchg` | 3: read, then write |
 
 Reset and taken control transfers need one fetch cycle to fill the pipeline.
 A taken branch or jump discards the sequential word that was fetched during
@@ -156,12 +161,15 @@ happens when `cons` finds no room at all, and when the program executes
 A full collection goes like this:
 
 1. Flip: the empty space becomes the new active space.
-2. Forward each of the normal world's 16 registers.
+2. Forward each of the normal world's 16 registers. With several
+   processors, these are the registers of the one that asked for the
+   collection.
 3. Scan the copied cells in order, forwarding each word, until the scan
    pointer catches up with the allocation pointer. The number of cells
    copied so far is what the normal world's registers reach. It is kept in
    the `ulive` special register.
-4. Forward the secure world's 16 registers and `kstate`, and scan again.
+4. Forward the secure world's 16 registers, every register of every other
+   processor, and `kstate`, and scan again.
 
 Forwarding a word means: if it is a CONS or SCONS pointer into the old space,
 copy the cell it points to (unless already copied), leave a FWD word in the
@@ -267,7 +275,8 @@ is tested against.
 
 - It does not make collection cheaper. Cells created during a collection
   survive it even if they die at once, so collections come sooner, and
-  each one redirects all 33 roots however little there is to move. In the
+  each one redirects all 33 roots (32 more for each further processor)
+  however little there is to move. In the
   smallest test heaps, of 16 and 64 cells, programs take 20% to 50% more
   cycles than with `CONCURRENT=0`.
 - Behind the caches the collector is limited by memory, about one cell
@@ -458,6 +467,16 @@ registers one at a time with `getu` and `setu`.
 | 4 | `seclimit` | first code address of the normal world. After reset every address is secure |
 | 5 | `reserve` | heap words kept back from the normal world |
 | 6 | `ulive` | cells the normal world's registers reached at the last full collection; read only |
+| 7 | `cpu` | this processor's number, from 0; read only |
+| 8 | `ncpu` | how many processors the machine has; read only |
+| 9 | `boot` | write only, a code-tagged word: every processor that has not started yet starts there |
+| 10 | `kick` | write only, any word: interrupt every other processor |
+| 11 | `wait` | write only, any word: go no further until this processor is interrupted |
+
+`kstate`, `seclimit` and `reserve` belong to the machine: with several
+processors, a write by one is seen by all. The others are each
+processor's own. Registers 7 to 11 are described under
+[Several processors](#several-processors).
 
 ### Secure memory
 
@@ -501,7 +520,9 @@ between two instructions when it reaches zero. It counts instructions and
 not clock cycles on purpose: a cache miss or a collection takes time but
 does not change which instruction a program is stopped at, so a system of
 several programs behaves identically whatever the memory system is doing.
-The tests rely on this.
+The tests rely on this. It holds for one processor. With several, which of
+them reaches the memory or the kernel first is a matter of clock cycles, and
+only what each program computes stays the same.
 
 ### Memory for the kernel
 
@@ -532,6 +553,155 @@ program, so a kernel entered in the middle of one finds its words there.
   receiver then share those cells.
 - There is one secure world and one kernel in it. The kernel is not
   protected from itself.
+
+## Several processors
+
+The parameter `NCPU`, from 1 to 8, says how many processors the machine
+has. The default is 1, and that machine is, cycle for cycle, the one
+described so far. With more, the processors are equals on one heap:
+
+| Each processor has its own | All processors share |
+|---|---|
+| The 16 registers of each world | The code ROM |
+| Program counter and current world | The heap, its caches and the stride predictor |
+| `epc`, `cause`, `timer` | The collector and the allocation pointer |
+| | The record of which cells are secure |
+| | `kstate`, `seclimit`, `reserve` |
+
+There is no master. Any processor can be in either world, and all of them
+enter the secure world at the same address. Everything that keeps them out
+of each other's way is in `rtl/cons64_top.v`.
+
+### Starting
+
+Processor 0 starts at reset. The others do nothing until some processor
+writes a code address to `boot`. Every processor that has not started yet
+then begins there, in the secure world, with all its registers NIL. A
+program that never writes `boot` runs on processor 0 alone and cannot tell
+how many others there are, except by reading `ncpu`.
+
+`cpu` is how a processor tells itself from the others when they all run the
+same code.
+
+### One way into memory
+
+The heap memory system answers one request each cycle. The processors take
+turns, starting each time from the one after the last served. A processor
+whose request has to wait is held exactly as it is by a cache miss.
+
+The collector takes the cycles no processor uses, as it does with one. It
+goes first in two cases: for the two cycles of a step in which it still
+needs the word it has just read, as before, and whenever some processor is
+waiting for it. That second rule is new. One processor waits for a
+collection to start, or for a pointer to be redirected, or for the
+collector to catch up, while the others keep the memory busy; without the
+rule the collector they are all going to need would never get a turn.
+
+Two operations are longer than one request, and the arbiter keeps each of
+them whole:
+
+- **Creating a cell** is two writes, the car and then the cdr, to the
+  address the allocator currently offers. From a processor's first write to
+  its second, no other processor may begin a cell: it would be writing to
+  the same address.
+- **`xchg`** reads a word and then writes it. From the read to the write no
+  other processor is served at all.
+
+### XCHG
+
+`xchg rd, ra` puts the car of the cell `ra` points to in `rd` and the old
+`rd` in the car, and no other processor's read or write can fall between
+the two. It works in either world and is checked like `car` and `setcar`:
+anything but a cell is a type trap, NIL included, and a secure cell in the
+normal world is a protection fault that leaves the cell unchanged. What it
+reads is a pointer like any other and goes through the read barrier.
+
+It is what a lock is made of:
+
+```asm
+take:
+    li   r2, 1
+    xchg r2, r1             ; r1 = the lock, a cell whose car is NIL when free
+    bntag r2, nil, take     ; somebody else got there first
+    ...                     ; one processor at a time
+    setcar r1, r0           ; give it back
+```
+
+### Starting a collection
+
+A collection begins by redirecting every register of every processor, and
+a processor in the middle of an instruction has addresses in places that
+are not registers. So every processor has to be between two instructions
+when the collector starts.
+
+The processor that needs the collection asks and waits. The others are told
+to hold: each finishes the instruction it is on and stops before the next.
+When all have stopped, the collector starts. They stay stopped until the
+collector lets the program go on, which is at the end of a full collection
+and, for a background one, as soon as the roots are redirected. If two ask
+at once, the lower-numbered one is served, and the other asks again
+afterwards if it still needs to.
+
+The roots are the asking processor's normal-world registers first, then
+every other register of every processor, then `kstate`. `ulive` therefore
+measures the program on the processor that asked, which is the one a kernel
+there has just put in place. `kstate` is one root: the collector redirects
+it once and every processor's copy gets the new value.
+
+During a background collection the read barrier answers one processor at a
+time. The others wait their turn like any processor waiting for a pointer.
+
+Redirecting the roots is the one stop a background collection makes, and
+it is now a stop of every processor for 32 more registers each: about one
+cycle for each register that holds no pointer into the old space, with the
+ideal heap. The tests that run on one processor wait 42 to 81 cycles at
+most there, and 32 more for each processor added, started or not.
+
+### Interrupting and sleeping
+
+`mts kick, r` makes a timer interrupt pending on every other processor.
+One that is in the normal world enters the secure world before its next
+instruction, with cause 9, as if its own timer had run out. One that is in
+the secure world takes it when it next leaves.
+
+`mts wait, r` holds the processor at that instruction until an interrupt is
+pending for it, and then uses it up and goes on. A waiting processor makes
+no requests of the memory, so the others have it to themselves. A kernel
+puts a processor with nothing to do to sleep this way and wakes it with
+`kick`.
+
+Both ignore the value written, and both are for the secure world only, like
+every special register.
+
+### Stopping
+
+`halt` on any processor, or a fault in the secure world on any processor,
+stops them all: the others finish their instruction and hold. The machine's
+result is what the processor that stopped it has in `r1`.
+
+### What this does not do
+
+- **It does not make memory faster.** There is one port, and behind it one
+  set of caches. Work that stays in registers runs on four processors four
+  times as fast. Work that calls functions or builds lists does not: every
+  stack frame and every cell goes through the port, and the collector that
+  cleans up after all of them is still one state machine. See the
+  measurements in the README. Behind the caches such work is slower on
+  four processors than on one.
+- **The processors spoil each other's locality.** They allocate from one
+  pointer, so the cells of two lists built at the same time alternate in
+  memory, and four stacks and four allocation streams share an L1 of 64
+  words. One processor's miss holds up all of them.
+- **Every collection stops every processor**, for its whole length if it is
+  a full one, and otherwise while the roots are redirected.
+- **Timing decides the order of events.** With one processor the timer
+  counts instructions and a run is the same whatever the memory does. With
+  several, two programs that share data can see each other's changes in
+  any order, and a system's output can come out in a different order from
+  one cache configuration to the next.
+- **`kick` cannot pick a processor.** It interrupts all the others.
+- **A lock built from `xchg` is not fair.** Whoever tries at the right
+  moment gets it.
 
 ## Verification
 
@@ -679,11 +849,11 @@ cell. Any test fails if that count is not zero. At the end of each
 collection it also checks that every cell's secure bit agrees with the tag
 of every pointer to it.
 
-**Whole systems.** `tests/os/` has eleven: honest programs, hostile ones in
+**Whole systems.** `tests/os/` has eleven for one processor: honest programs, hostile ones in
 assembly, forged boxes, stolen boxes, a program that fills the heap, and one
-that fills it and then waits. Like every other test they run five times,
-with the ideal heap and four cache configurations, and must come out the
-same each time, console output included.
+that fills it and then waits. Like every other test they run with the
+ideal heap and with four cache configurations, and must come out the same
+each time, console output included.
 
 `tools/fuzz_os.py` checks the one property that is hard to test by hand:
 that being interrupted changes nothing. It takes three random programs,
@@ -702,6 +872,85 @@ forged one, or ends the wrong program when memory runs out. The two that
 pass do not change what the machine does: one writes a bit that the next
 cycle overwrites, the other removes a condition that is always true.
 
+### Several processors
+
+One processor first: with `NCPU=1` the machine has to be the machine it
+was. Before anything else was tested, that build was compared with the
+previous version of the hardware over every test then in the suite, with
+the default collector, with `CONCURRENT=0` and with `GC_EAGER=1`: 447 runs,
+and every result field matched, cycle counts and cache counters included.
+Built with two or four processors of which only the first is ever started,
+the same runs differ in timing alone, by the extra registers each
+collection has to redirect.
+
+That comparison is now part of every run of the suite. A test that does
+not set `NCPU` itself is run four more times: on two processors, on four,
+on two with the collector that stops them, and on three behind the tiny
+caches with a collection going all the time. A bare program never starts
+the other processors, and must come out as it did on one, to the
+instruction. A system under the kernel uses them all. Then timing decides
+which process runs where and when, so the order in which processes end and
+the number of instructions may change; what each process ends with may
+not, and neither may the console's lines, compared without their order.
+The two checks at the top of this chapter, on the heap after every
+collection and on every register after every instruction, cover the
+registers of every processor.
+
+Twenty-five tests were written for this:
+
+- `xchg`, `trap_xchg`, `xchg_gc` (the value XCHG loads goes through the
+  read barrier), and `xchg_prot` three times over, with both checks on
+  secure memory and with each alone.
+- `trap_boot` and `wait_priv`, and more cases in `special_ro`: the new
+  special registers and who may use them.
+- `mp_boot`; `mp_lock`, where four processors add to one counter 300 times
+  each under a lock made from XCHG and the counter ends at 1,200; `mp_gc`,
+  where four processors allocate in one small heap and each keeps a list
+  that must survive; `mp_shared`, where three read one list while the
+  collector moves it; `mp_halt`, `mp_trap` and `mp_oom` for the ways the
+  machine stops; `mp_kick`, `mp_kick_self` and `mp_wait`; `mp_ulive`, where
+  the collector's count has to be about the processor that asked; and
+  `mp_starve`, which has a limit on cycles that is only met if the
+  collector goes first when a processor is waiting for it.
+- Five systems in `tests/os/`: `smp_four`, four programs that must finish
+  in 300,000 cycles and take about 700,000 on one processor; `smp_crowd`,
+  six programs on three processors with a time slice of seven
+  instructions; `smp_messages`; and `smp_oom` and `smp_oom_two`, where one
+  and two programs run out of memory while the other processors are busy.
+
+Both fuzzers use more processors too. `tools/fuzz.py` runs each random
+program on two, three or four processors at once, every processor with its
+own copy, in the default heap and again in a heap of 64 cells where the
+copies allocate and collect on top of each other; every copy must end with
+what the interpreter says. The last run of 479 programs made 958 such
+runs. `tools/fuzz_os.py` runs every system of three processes again on two
+to four processors: 100 systems in the last run. Neither found a
+difference.
+
+These tests were checked against 26 deliberately broken versions, 22 of
+the hardware and 4 of the kernel. All 26 fail at least one test. Among
+them: XCHG without its lock, without the read barrier, or without the
+check on secure cells; two processors creating cells at once; a collection
+that starts without waiting for the other processors, or lets them go
+before every root is redirected; only the first processor's registers
+used as roots; a read barrier's answer delivered to every processor; the
+shared registers not shared; `boot` restarting a processor that is
+running; `wait` that does not wait; an arbiter that always prefers the
+lowest processor; and a kernel that takes no lock, weighs programs while
+others are still running, loses a message for a process that is running,
+or leaves an idle processor marked as busy.
+
+Four of the 26 passed every test at first, and each got a test of its own.
+The check on secure cells in XCHG was hidden behind the other check on
+secure memory, which is why `xchg_prot` now runs with each alone. A
+processor interrupted by its own `kick` only entered the kernel once more
+than it needed to (`mp_kick_self`). A collector that never goes ahead of
+the processors is only slower (`mp_starve`). And the count of live cells
+taken from the first processor instead of the one that asked went
+unnoticed because in every whole-system test the kernel happened to weigh
+programs on the first processor, or to end the program that asked
+(`mp_ulive`).
+
 ### Not covered
 
 Random testing at the instruction level (the fuzzers only produce what the
@@ -710,3 +959,11 @@ tests for information leaking through timing. The background collector's
 correctness rests on the two checks above and on comparing runs; the
 argument that the pacing rule always finishes a collection in time is
 written in `rtl/cons64_gc.v` and is not checked mechanically.
+
+With several processors the order of events depends on timing, and the
+simulator is deterministic: each configuration is one interleaving out of
+very many. The tests vary it through the cache configuration, the
+collector, the number of processors and, in `fuzz_os.py`, a random time
+slice, but they sample the interleavings and do not enumerate them. The
+kernel's lock and the rules in `rtl/cons64_top.v` are argued in comments
+and checked by these samples, not proved.

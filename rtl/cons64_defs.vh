@@ -50,6 +50,9 @@
 `define OP_GETU   6'h1D   // read a normal-world register
 `define OP_SETU   6'h1E   // write a normal-world register
 `define OP_OUT    6'h1F   // send a word to the console
+// Either world. The one instruction that reads and writes memory as a single
+// step no other processor can come between: what locks are made of.
+`define OP_XCHG   6'h20   // exchange a register with the car of a cell
 
 // Special registers, for MFS and MTS.
 `define SP_EPC      4'd0  // where the normal world resumes (a code word)
@@ -60,6 +63,14 @@
 `define SP_RESERVE  4'd5  // heap words kept back from the normal world
 `define SP_ULIVE    4'd6  // cells the normal world's registers reached at the
                           // last collection (read only)
+`define SP_CPU      4'd7  // this processor's number, from 0 (read only)
+`define SP_NCPU     4'd8  // how many processors there are (read only)
+`define SP_BOOT     4'd9  // write a code word: every processor that has not
+                          // started yet starts there (write only)
+`define SP_KICK     4'd10 // write anything: interrupt the other processors,
+                          // as if their timers had run out (write only)
+`define SP_WAIT     4'd11 // write anything: go no further until this
+                          // processor is interrupted (write only)
 
 // Trap causes.
 `define CAUSE_NONE    4'd0

@@ -1,8 +1,9 @@
 // cons64 heap manager and hardware garbage collector.
 //
 // The heap is two semispaces. This FSM copies everything reachable from the
-// registers of both worlds, and from the kernel's root pointer, into the
-// other space (Cheney's algorithm) and the old space is free again.
+// registers of both worlds of every processor, and from the kernel's root
+// pointer, into the other space (Cheney's algorithm) and the old space is
+// free again.
 //
 // Because every word is tagged, the collector knows exactly which words are
 // pointers: there is no stack map, no conservative scanning.
@@ -13,15 +14,16 @@
 //
 // There are two kinds of collection.
 //
-// A full collection holds the processor until it is finished. The normal
-// world's registers are traced first, and everything reachable from them is
-// copied before any other root is looked at. The number of cells that took
-// is `ulive`: how much the running program holds. A kernel can use it to
-// tell which program is filling the heap. The GC instruction asks for a full
-// collection, and so does an allocation that finds no room at all.
+// A full collection holds every processor until it is finished. The normal
+// world's registers of the processor that asked (`start_cpu`) are traced
+// first, and everything reachable from them is copied before any other root
+// is looked at. The number of cells that took is `ulive`: how much the
+// program running there holds. A kernel can use it to tell which program is
+// filling the heap. The GC instruction asks for a full collection, and so
+// does an allocation that finds no room at all.
 //
-// A background collection (CONCURRENT=1) holds the processor only while the
-// 33 roots are redirected. After that the program runs again, and the rest
+// A background collection (CONCURRENT=1) holds the processors only while
+// the roots are redirected: 32 registers for each processor, and one more. After that the program runs again, and the rest
 // of the copying is done in the cycles the program leaves the memory free
 // (Baker's algorithm). Three rules keep the two from disturbing each other:
 //
@@ -30,7 +32,8 @@
 //     pointer it loads from memory that still points into the old space to
 //     this module (`bar_req`), which moves the cell, or finds where it was
 //     moved to, and gives back the new pointer. This is the read barrier.
-//     So the program never reads or writes the old space.
+//     So the program never reads or writes the old space. With several
+//     processors, requests are answered one at a time.
 //   - The work is cut into steps: one word of the new space examined, and
 //     the cell it points to moved if need be. A barrier request is taken
 //     only between steps. The program's own memory requests go ahead of the
@@ -76,18 +79,21 @@
 
 module cons64_gc #(
     parameter AW         = 12,
+    parameter NCPU       = 1,   // processors whose registers are roots
     parameter LINEARIZE  = 1,
     parameter CONCURRENT = 1,   // 0 = every collection is a full one
     parameter START_SHIFT = 2,  // a background collection starts with 1/4 of a space free
     parameter CROWD_SHIFT = 2,  // with less than 1/4 of a space left after a collection,
                                 // the next one is a full one
-    parameter GC_EAGER   = 0    // testing only: collect in the background all the time
+    parameter GC_EAGER   = 0,   // testing only: collect in the background all the time
+    parameter CW         = (NCPU > 1) ? $clog2(NCPU) : 1   // derived; do not set
 ) (
     input  wire          clk,
     input  wire          rst,
     // control; the core asks only while `idle`
     input  wire          start,
     input  wire          start_full,    // hold the processor until it is finished
+    input  wire [CW-1:0] start_cpu,     // the processor that asked
     output wire          idle,
     output wire          go,            // the processor may run again
     output wire          done,          // a collection ends this cycle
@@ -97,6 +103,7 @@ module cons64_gc #(
     // read barrier
     input  wire          bar_req,
     input  wire [63:0]   bar_word,
+    output wire          bar_take,      // this cycle's request is the one being served
     output wire          bar_done,
     output wire [63:0]   bar_res,
     output wire          cur_space,     // which half of the heap is the new space
@@ -120,7 +127,9 @@ module cons64_gc #(
     input  wire [63:0]   mem_rdata,
     output reg           mem_alloc,     // this write creates a cell
     output wire          mem_sec,       // ... and the cell is secure
-    // roots: 32 registers, then the kernel's root pointer
+    // roots: the 32 registers of each processor, then the kernel's root
+    // pointer, which they share
+    output wire [CW-1:0] root_cpu,
     output wire [5:0]    root_idx,
     input  wire [63:0]   root_rdata,
     output reg           root_we,
@@ -162,6 +171,8 @@ module cons64_gc #(
     reg [AW-1:0] free_off;     // 0 .. 2^(AW-1), offset within the space
     reg [AW-1:0] scan_off;
     reg [5:0]    root_i;
+    reg [CW-1:0] root_c;       // whose registers
+    reg [CW-1:0] scpu;         // the processor that asked for this collection
     reg          phase;        // 0 = forwarding roots, 1 = scanning to-space
     reg          second;       // 0 = the normal world's part, 1 = everything else
     reg          full;         // this collection holds the processor throughout
@@ -232,9 +243,23 @@ module cons64_gc #(
     assign mem_sec    = (cur[63:60] == `TAG_SCONS);
     assign cur_space  = space;
     assign root_idx   = root_i;
+    assign root_cpu   = root_c;
 
+    // Roots are visited in two parts. First the normal world's registers
+    // (16..31) of the processor that asked. Then everything else: for each
+    // processor in turn its secure registers (0..15) and, unless it is the
+    // one that asked, its normal ones; and last the kernel's root pointer.
+    localparam [31:0]   CPU_LAST_I = NCPU - 1;
+    localparam [CW-1:0] CPU_LAST = CPU_LAST_I[CW-1:0];
     wire roots_end = (state == G_ROOT) && (root_i == (second ? 6'd33 : 6'd32));
-    wire [5:0] root_nxt = (second && root_i == 6'd15) ? 6'd32 : root_i + 1'b1;
+    wire cpu_end   = (root_i == ((root_c == scpu) ? 6'd15 : 6'd31));
+    wire [5:0] root_nxt =
+        !second                 ? root_i + 1'b1 :
+        (root_i == 6'd32)       ? 6'd33 :
+        !cpu_end                ? root_i + 1'b1 :
+        (root_c == CPU_LAST)    ? 6'd32 : 6'd0;
+    wire [CW-1:0] rootc_nxt =
+        (second && root_i != 6'd32 && cpu_end && root_c != CPU_LAST) ? root_c + 1'b1 : root_c;
     wire root_old  = ((root_rdata[63:60] == `TAG_CONS) ||
                       (root_rdata[63:60] == `TAG_SCONS)) && (root_rdata[AW-1] != space);
     // The word a scan step has just read: does it point into the old space?
@@ -250,6 +275,7 @@ module cons64_gc #(
     // Between two steps of a background collection: what comes next.
     wire take_bar   = !full && bar_req;
     wire take_chase = !full && chase_pend;
+    assign bar_take = (state == G_SCAN) && take_bar;
 
     always @* begin
         mem_addr   = {AW{1'b0}};
@@ -306,6 +332,8 @@ module cons64_gc #(
             free_off     <= {AW{1'b0}};
             scan_off     <= {AW{1'b0}};
             root_i       <= 6'd0;
+            root_c       <= {CW{1'b0}};
+            scpu         <= {CW{1'b0}};
             phase        <= 1'b0;
             second       <= 1'b0;
             full         <= 1'b0;
@@ -341,6 +369,8 @@ module cons64_gc #(
                         scan_off   <= {AW{1'b0}};
                         atop_off   <= HALFA;
                         root_i     <= 6'd16;         // the normal world's registers first
+                        root_c     <= start_cpu;     // ... of the processor that asked
+                        scpu       <= start_cpu;
                         phase      <= 1'b0;
                         second     <= 1'b0;
                         full       <= start_full || (CONCURRENT == 0);
@@ -352,13 +382,14 @@ module cons64_gc #(
                     end
                 end
 
-                // Roots are visited in the order 16..31, then 0..15 and 32.
-                // A full collection scans in between, to measure `ulive`.
+                // A full collection scans between the two parts, to
+                // measure `ulive`.
                 G_ROOT: begin
                     if (roots_end) begin
                         if (!second && !full) begin
                             second <= 1'b1;
                             root_i <= 6'd0;
+                            root_c <= {CW{1'b0}};
                         end else begin
                             phase <= 1'b1;
                             state <= G_SCAN;
@@ -366,6 +397,7 @@ module cons64_gc #(
                     end else if (!root_old) begin
                         // nothing to redirect
                         root_i <= root_nxt;
+                        root_c <= rootc_nxt;
                     end else begin
                         cur   <= root_rdata;
                         dest  <= D_REG;
@@ -442,6 +474,7 @@ module cons64_gc #(
                 G_NEXT: begin
                     if (phase == 1'b0) begin
                         root_i <= root_nxt;
+                        root_c <= rootc_nxt;
                         state  <= G_ROOT;
                     end else begin
                         if (kind == K_SCAN) scan_off <= scan_off + 1'b1;
@@ -476,6 +509,7 @@ module cons64_gc #(
                         second <= 1'b1;
                         phase  <= 1'b0;
                         root_i <= 6'd0;
+                        root_c <= {CW{1'b0}};
                         state  <= G_ROOT;
                     end else begin
                         state <= G_DONE;

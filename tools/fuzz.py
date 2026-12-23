@@ -14,6 +14,13 @@ default heap with a background collection going on all the time, and the
 small heap with either that or the collector that stops the processor. All
 of them have to end the same way, running out of memory included.
 
+Last, the program is run on several processors at once: two, three or four
+of them each run their own copy, sharing one heap and one collector, and
+every copy has to end with what the interpreter says. That is done twice,
+in the default heap and in a small one where the copies allocate and
+collect on top of each other, with the collector and the caches varied.
+Running out of memory is accepted there: the copies share the heap.
+
 Usage: fuzz.py [count=200] [seed=1]
 """
 import os
@@ -28,6 +35,62 @@ MAX_VARS = 7
 MAX_STEPS = 100000     # interpreter budget; longer programs are skipped
 MAX_CYCLES = 2000000   # simulator budget; a timeout is inconclusive
 SMALL_AW = 6     # a heap with room for 16 cells
+SHARED_AW = 8    # a small heap for several copies at once: 64 cells
+
+# Every processor runs the program and puts a list holding its value in its
+# own place of a list all of them can reach (the KSTATE register is shared).
+# The first processor waits until every place is filled and stops the
+# machine with that list as the value.
+SHARED_START = """main:
+    mov r1, r0
+    mfs r2, ncpu
+    li r3, 0
+each_place:
+    cons r1, r0, r1
+    addi r2, r2, -1
+    bne r2, r3, each_place
+    mts kstate, r1
+    lcode r1, each_go
+    mts boot, r1
+each_go:
+"""
+SHARED_END = """    cons r1, r1, r0
+    mfs r2, kstate
+    mfs r3, cpu
+    li r4, 0
+    beq r3, r4, each_put
+each_skip:
+    cdr r2, r2
+    addi r3, r3, -1
+    bne r3, r4, each_skip
+each_put:
+    setcar r2, r1
+    mfs r3, cpu
+    beq r3, r4, each_all
+each_rest:
+    mts wait, r0
+    jmp each_rest
+each_all:
+    mfs r2, kstate
+each_look:
+    btag r2, nil, each_done
+    car r3, r2
+    btag r3, nil, each_all
+    cdr r2, r2
+    jmp each_look
+each_done:
+    mfs r1, kstate
+    halt
+"""
+
+
+def on_every_processor(text, source):
+    """Assembly that runs the Lisp program `text` on every processor."""
+    asm_text, symbols = lispc.compile_text(text, source)
+    head, sep, rest = asm_text.partition("\n\n")
+    assert head.count("main:\n") == 1 and head.endswith("\n    halt"), head[-200:]
+    head = head.replace("main:\n", SHARED_START)[:-len("    halt")] + SHARED_END
+    return head + sep + rest, symbols
 
 
 class Gen:
@@ -313,6 +376,7 @@ def main():
     os.makedirs(run_tests.BUILD, exist_ok=True)
     path = os.path.join(run_tests.BUILD, "fuzz.lisp")
     ran = skipped = failed = small_oom = collected = timeouts = barriers = 0
+    shared = shared_oom = shared_gcs = 0
     for n in range(count):
         text = Gen(rng).program()
         try:
@@ -373,6 +437,35 @@ def main():
         elif got2 != want:
             problems.append("default heap, collecting all the time: wanted %s, "
                             "got %s" % (want, got2))
+        # Several processors, each running its own copy.
+        cores = 2 + n % 3
+        each, symbols = on_every_processor(text, "fuzz.lisp")
+        if want.startswith("trap:"):
+            want_all = want
+        else:
+            want_all = "(%s)" % " ".join(["(%s)" % want] * cores)
+        other = [("", {"CACHE": 0}),
+                 (", collecting all the time", {"CACHE": 0, "GC_EAGER": 1}),
+                 (", collector stops them", {"CACHE": 0, "CONCURRENT": 0}),
+                 (", tiny caches", run_tests.CACHE_CONFIGS[1][1]),
+                 (", tiny caches, collecting all the time",
+                  dict(run_tests.CACHE_CONFIGS[1][1], GC_EAGER=1))][(n // 3) % 5]
+        for where, params in (
+                ("%d processors" % cores, {"CACHE": 0, "NCPU": cores}),
+                ("%d processors, small heap%s" % (cores, other[0]),
+                 dict(other[1], AW=SHARED_AW, NCPU=cores))):
+            res2, value2 = run_tests.simulate_asm(each, symbols, params, "fuzz_each",
+                                                  40 * MAX_CYCLES)
+            got2 = outcome(res2, value2)
+            barriers += res2["barriers"]
+            shared += 1
+            shared_gcs += res2["gc"]
+            if got2 == "timeout":
+                timeouts += 1
+            elif got2 == "trap: oom" and want_all != got2:
+                shared_oom += 1
+            elif got2 != want_all:
+                problems.append("%s: wanted %s, got %s" % (where, want_all, got2))
         if problems:
             failed += 1
             keep = os.path.join(run_tests.BUILD, "fuzz_fail_%d_%d.lisp" % (seed, n))
@@ -385,6 +478,8 @@ def main():
     print("%d skipped by the generator, %d simulator timeouts; in the small heap "
           "%d collected at least once and %d ran out of memory"
           % (skipped, timeouts, collected, small_oom))
+    print("%d runs on two to four processors: %d collections, %d ran out of "
+          "the heap they share" % (shared, shared_gcs, shared_oom))
     print("the read barrier redirected %d loaded pointers" % barriers)
     sys.exit(1 if failed else 0)
 
