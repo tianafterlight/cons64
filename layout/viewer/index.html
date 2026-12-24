@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cons64 in SKY130: layout viewer</title>
+<style>
+  :root { --ink: #1c2530; --soft: #5b6673; --line: #d9dee4; --panel: #f6f7f9; --accent: #0b5cad; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+         color: var(--ink); background: #fff; }
+  aside { width: 330px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
+          padding: 18px 16px; overflow-y: auto; }
+  h1 { font-size: 16px; margin: 0 0 2px; }
+  .sub { color: var(--soft); margin: 0 0 14px; font-size: 13px; }
+  label.pick { display: block; font-size: 12px; color: var(--soft); margin-bottom: 4px; }
+  select { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  #note { margin: 10px 0 14px; font-size: 13px; color: var(--soft); }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
+  button { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px;
+           background: #fff; color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 18px 16px 1fr; gap: 2px 8px; align-items: center;
+       padding: 6px 4px; border-top: 1px solid var(--line); }
+  li input { margin: 0; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); }
+  .name { font-weight: 600; cursor: pointer; }
+  .what { grid-column: 3; color: var(--soft); font-size: 12px; }
+  .hint { color: var(--soft); font-size: 12px; margin-top: 14px; }
+  main { flex: 1; position: relative; overflow: hidden; background: #fff; cursor: grab; touch-action: none; }
+  main.dragging { cursor: grabbing; }
+  #stack { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #fff; }
+  #stack img { position: absolute; left: 0; top: 0; mix-blend-mode: multiply; opacity: var(--strength, 1);
+               user-select: none; -webkit-user-drag: none; }
+  #stack img.off { display: none; }
+  #scale { position: absolute; left: 16px; bottom: 14px; font-size: 12px; color: var(--ink);
+           background: rgba(255,255,255,.85); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
+  #scale span { display: block; height: 5px; border: 1.5px solid var(--ink); border-top: none; margin-top: 3px; }
+  @media (max-width: 760px) { body { flex-direction: column; } aside { width: auto; max-height: 45%; border-right: none; border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>cons64 in SKY130</h1>
+  <p class="sub">The smallest whole machine, placed and routed. Pictures drawn by KLayout from the final GDS.</p>
+  <label class="pick" for="view">What to look at</label>
+  <select id="view"></select>
+  <p id="note"></p>
+  <div class="row"><button id="all">All layers</button><button id="none">None</button><button id="fit">Fit</button></div>
+  <div class="row"><label for="strength" class="pick" style="margin:0;flex:none">Colour strength</label>
+    <input id="strength" type="range" min="0.25" max="1" step="0.05" style="flex:1"></div>
+  <ul id="layers"></ul>
+  <p class="hint">Scroll to zoom, drag to move. Click a layer's name to see it alone. Where layers overlap their colours mix, so a red gate over green diffusion, a transistor, shows dark. Turn the colour strength down when many layers are on.</p>
+</aside>
+<main id="stage">
+  <div id="stack"></div>
+  <div id="scale"><b id="scale-text"></b><span id="scale-bar"></span></div>
+</main>
+<script src="views.js"></script>
+<script>
+(function () {
+  var views = window.VIEWS || [];
+  var stage = document.getElementById("stage"), stack = document.getElementById("stack");
+  var select = document.getElementById("view"), list = document.getElementById("layers");
+  var note = document.getElementById("note");
+  var strength = document.getElementById("strength");
+  var current = null, zoom = 1, tx = 0, ty = 0;
+  strength.addEventListener("input", function () {
+    stack.style.setProperty("--strength", strength.value); });
+
+  views.forEach(function (v, i) {
+    var o = document.createElement("option");
+    o.value = i; o.textContent = v.title; select.appendChild(o);
+  });
+
+  function apply() {
+    stack.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + zoom + ")";
+    // a scale bar of a round length, about a fifth of the window wide
+    var perUm = current.pixels[0] * zoom / current.width_um;
+    var want = stage.clientWidth / 5 / perUm, nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500];
+    var um = nice[0];
+    nice.forEach(function (n) { if (n <= want) um = n; });
+    document.getElementById("scale-text").textContent = um + " \u00b5m";
+    document.getElementById("scale-bar").style.width = Math.round(um * perUm) + "px";
+  }
+
+  function fit() {
+    var w = current.pixels[0], h = current.pixels[1];
+    zoom = Math.min(stage.clientWidth / w, stage.clientHeight / h) * 0.96;
+    tx = (stage.clientWidth - w * zoom) / 2;
+    ty = (stage.clientHeight - h * zoom) / 2;
+    apply();
+  }
+
+  function setLayer(i, on) {
+    current.layers[i].on = on;
+    stack.children[i].classList.toggle("off", !on);
+    list.children[i].querySelector("input").checked = on;
+  }
+
+  function load(index) {
+    current = views[index];
+    note.textContent = current.note;
+    stack.innerHTML = ""; list.innerHTML = "";
+    stack.style.width = current.pixels[0] + "px";
+    stack.style.height = current.pixels[1] + "px";
+    current.layers.forEach(function (layer, i) {
+      var img = document.createElement("img");
+      img.src = layer.file; img.alt = layer.name; img.draggable = false;
+      img.width = current.pixels[0]; img.height = current.pixels[1];
+      if (!layer.on) img.classList.add("off");
+      stack.appendChild(img);
+
+      var li = document.createElement("li");
+      var box = document.createElement("input");
+      box.type = "checkbox"; box.checked = layer.on; box.id = "layer-" + i;
+      box.addEventListener("change", function () { setLayer(i, box.checked); });
+      var sw = document.createElement("span");
+      sw.className = "swatch"; sw.style.background = layer.colour;
+      var name = document.createElement("label");
+      name.className = "name"; name.textContent = layer.name;
+      box.setAttribute("aria-label", layer.name);
+      name.addEventListener("click", function (e) {
+        e.preventDefault();
+        current.layers.forEach(function (_, j) { setLayer(j, j === i); });
+      });
+      var what = document.createElement("span");
+      what.className = "what"; what.textContent = layer.what;
+      li.appendChild(box); li.appendChild(sw); li.appendChild(name); li.appendChild(what);
+      list.appendChild(li);
+    });
+    strength.value = current.strength || 0.6;
+    stack.style.setProperty("--strength", strength.value);
+    fit();
+  }
+
+  select.addEventListener("change", function () { load(+select.value); });
+  document.getElementById("all").addEventListener("click", function () {
+    current.layers.forEach(function (_, i) { setLayer(i, true); }); });
+  document.getElementById("none").addEventListener("click", function () {
+    current.layers.forEach(function (_, i) { setLayer(i, false); }); });
+  document.getElementById("fit").addEventListener("click", fit);
+  window.addEventListener("resize", function () { if (current) fit(); });
+
+  stage.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var r = stage.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    var next = Math.min(40, Math.max(0.05, zoom * Math.exp(-e.deltaY * 0.0015)));
+    tx = x - (x - tx) * next / zoom; ty = y - (y - ty) * next / zoom; zoom = next;
+    apply();
+  }, { passive: false });
+  var drag = null;
+  stage.addEventListener("pointerdown", function (e) {
+    drag = { x: e.clientX - tx, y: e.clientY - ty };
+    stage.setPointerCapture(e.pointerId); stage.classList.add("dragging");
+  });
+  stage.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    tx = e.clientX - drag.x; ty = e.clientY - drag.y; apply();
+  });
+  function drop() { drag = null; stage.classList.remove("dragging"); }
+  stage.addEventListener("pointerup", drop);
+  stage.addEventListener("pointercancel", drop);
+
+  if (views.length) load(0);
+  else note.textContent = "views.js is missing: run layout/render.py first.";
+})();
+</script>
+</body>
+</html>

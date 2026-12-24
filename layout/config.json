@@ -1,0 +1,17 @@
+{
+    "DESIGN_NAME": "cons64_chip",
+    "VERILOG_FILES": [
+        "dir::cons64_chip.v",
+        "dir::../rtl/cons64_top.v",
+        "dir::../rtl/cons64_core.v",
+        "dir::../rtl/cons64_gc.v",
+        "dir::../rtl/cons64_memsys.v",
+        "dir::../rtl/cons64_cache.v",
+        "dir::../rtl/cons64_stride.v"
+    ],
+    "VERILOG_INCLUDE_DIRS": ["dir::../rtl"],
+    "CLOCK_PORT": "clk",
+    "CLOCK_PERIOD": 50,
+    "FP_CORE_UTIL": 35,
+    "PL_TARGET_DENSITY_PCT": 45
+}
