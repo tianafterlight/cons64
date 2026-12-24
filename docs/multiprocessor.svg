@@ -1,0 +1,312 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1226" width="1680" height="1226">
+<defs>
+<marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#475569"/></marker>
+<marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563EB"/></marker>
+<marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#059669"/></marker>
+<marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#7C3AED"/></marker>
+<marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#DC2626"/></marker>
+<marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#D97706"/></marker>
+<marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#0D9488"/></marker>
+</defs>
+<rect x="4" y="4" width="1672" height="1218" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+<rect x="20" y="18" width="1640" height="70" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="38" y="47" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" font-weight="800" fill="#0F172A" text-anchor="start">cons64 Multi-Processor Architecture</text>
+<text x="38" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="500" fill="#475569" text-anchor="start">NCPU = 1 to 8 equal processors on one heap  •  each has its own registers in both worlds  •  one code ROM, one set of caches, one collector, one kernel  •  no master</text>
+<text x="1642" y="47" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" font-weight="700" fill="#334155" text-anchor="end">rtl/cons64_top.v</text>
+<text x="1642" y="66" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.6" font-weight="500" fill="#64748B" text-anchor="end">parameter NCPU, default 1</text>
+<rect x="20" y="104" width="1640" height="308" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="38" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#334155" text-anchor="start">EACH PROCESSOR HAS ITS OWN</text>
+<rect x="280" y="134" width="1340" height="34" rx="6" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="296" y="155.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A" text-anchor="start">Code ROM</text>
+<text x="372" y="155.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#334155" text-anchor="start">16K × 32-bit  ·  shared, read only  ·  every processor fetches from its own address each cycle; all enter the secure world at the same address (VECTOR)</text>
+<path d="M 260 168 L 260 195" fill="none" stroke="#475569" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arr-slate)"/>
+<text x="268" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#334155" text-anchor="start">fetch</text>
+<rect x="60" y="196" width="400" height="200" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6"/>
+<text x="74" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0F172A" text-anchor="start">Processor 0</text>
+<text x="74" y="237" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#64748B" text-anchor="start">cons64_core  CPU = 0</text>
+<rect x="334" y="207" width="112" height="20" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="390.0" y="220.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="700" fill="#065F46" text-anchor="middle">starts at reset</text>
+<rect x="74.0" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="108.8" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">pc</text>
+<rect x="149.6" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="184.4" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">world</text>
+<rect x="225.2" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="260.0" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">epc</text>
+<rect x="300.8" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="335.6" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">cause</text>
+<rect x="376.4" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="411.2" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">timer</text>
+<rect x="74.0" y="286" width="182.0" height="48" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="165.0" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#1E3A8A" text-anchor="middle">Secure world registers</text>
+<text x="165.0" y="322" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#1E3A8A" text-anchor="middle">16 words · regs[0..15]</text>
+<rect x="264.0" y="286" width="182.0" height="48" rx="5" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+<text x="355.0" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#065F46" text-anchor="middle">Normal world registers</text>
+<text x="355.0" y="322" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#065F46" text-anchor="middle">16 words · regs[16..31]</text>
+<rect x="74" y="344" width="372" height="38" rx="5" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="260.0" y="359.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.6" font-weight="700" fill="#78350F" text-anchor="middle">kstate · seclimit · reserve</text>
+<text x="260.0" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#78350F" text-anchor="middle">a copy here; every copy holds the same value</text>
+<path d="M 720 168 L 720 195" fill="none" stroke="#475569" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arr-slate)"/>
+<text x="728" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#334155" text-anchor="start">fetch</text>
+<rect x="520" y="196" width="400" height="200" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6"/>
+<text x="534" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0F172A" text-anchor="start">Processor 1</text>
+<text x="534" y="237" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#64748B" text-anchor="start">cons64_core  CPU = 1</text>
+<rect x="794" y="207" width="112" height="20" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.1"/>
+<text x="850.0" y="220.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="700" fill="#78350F" text-anchor="middle">waits for boot</text>
+<rect x="534.0" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="568.8" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">pc</text>
+<rect x="609.6" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="644.4" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">world</text>
+<rect x="685.2" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="720.0" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">epc</text>
+<rect x="760.8" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="795.6" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">cause</text>
+<rect x="836.4" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="871.2" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">timer</text>
+<rect x="534.0" y="286" width="182.0" height="48" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="625.0" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#1E3A8A" text-anchor="middle">Secure world registers</text>
+<text x="625.0" y="322" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#1E3A8A" text-anchor="middle">16 words · regs[0..15]</text>
+<rect x="724.0" y="286" width="182.0" height="48" rx="5" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+<text x="815.0" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#065F46" text-anchor="middle">Normal world registers</text>
+<text x="815.0" y="322" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#065F46" text-anchor="middle">16 words · regs[16..31]</text>
+<rect x="534" y="344" width="372" height="38" rx="5" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="720.0" y="359.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.6" font-weight="700" fill="#78350F" text-anchor="middle">kstate · seclimit · reserve</text>
+<text x="720.0" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#78350F" text-anchor="middle">a copy here; every copy holds the same value</text>
+<path d="M 1420 168 L 1420 195" fill="none" stroke="#475569" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arr-slate)"/>
+<text x="1428" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#334155" text-anchor="start">fetch</text>
+<rect x="1220" y="196" width="400" height="200" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6"/>
+<text x="1234" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" fill="#0F172A" text-anchor="start">Processor NCPU − 1</text>
+<text x="1234" y="237" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#64748B" text-anchor="start">cons64_core  CPU = NCPU-1</text>
+<rect x="1494" y="207" width="112" height="20" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.1"/>
+<text x="1550.0" y="220.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="700" fill="#78350F" text-anchor="middle">waits for boot</text>
+<rect x="1234.0" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="1268.8" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">pc</text>
+<rect x="1309.6" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="1344.4" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">world</text>
+<rect x="1385.2" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="1420.0" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">epc</text>
+<rect x="1460.8" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="1495.6" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">cause</text>
+<rect x="1536.4" y="250" width="69.6" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="1571.2" y="267" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">timer</text>
+<rect x="1234.0" y="286" width="182.0" height="48" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="1325.0" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#1E3A8A" text-anchor="middle">Secure world registers</text>
+<text x="1325.0" y="322" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#1E3A8A" text-anchor="middle">16 words · regs[0..15]</text>
+<rect x="1424.0" y="286" width="182.0" height="48" rx="5" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+<text x="1515.0" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#065F46" text-anchor="middle">Normal world registers</text>
+<text x="1515.0" y="322" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#065F46" text-anchor="middle">16 words · regs[16..31]</text>
+<rect x="1234" y="344" width="372" height="38" rx="5" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="1420.0" y="359.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.6" font-weight="700" fill="#78350F" text-anchor="middle">kstate · seclimit · reserve</text>
+<text x="1420.0" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#78350F" text-anchor="middle">a copy here; every copy holds the same value</text>
+<text x="1070" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="800" fill="#94A3B8" text-anchor="middle">· · ·</text>
+<text x="1070" y="318" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#475569" text-anchor="middle">up to 8 processors</text>
+<text x="1070" y="335" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#64748B" text-anchor="middle">all alike; cpu and ncpu tell</text>
+<text x="1070" y="349" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#64748B" text-anchor="middle">a program which one it is on</text>
+<rect x="20" y="428" width="1640" height="402" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="38" y="448" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#334155" text-anchor="start">BETWEEN THE PROCESSORS</text>
+<text x="1596" y="448" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#64748B" text-anchor="end">all of it in rtl/cons64_top.v</text>
+<rect x="60" y="458" width="1560" height="46" rx="6" fill="#E2E8F0" stroke="#64748B" stroke-width="1.4"/>
+<text x="76" y="476" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0F172A" text-anchor="start">from every processor</text>
+<text x="200" y="476" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#334155" text-anchor="start">heap request (c_re, c_we, c_addr, c_lock)  ·  gc_start  ·  parked  ·  bar_req  ·  special-register writes (spw)  ·  halted / trapped</text>
+<text x="76" y="494" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0F172A" text-anchor="start">to every processor</text>
+<text x="200" y="494" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#334155" text-anchor="start">c_stall  ·  mem_rdata  ·  hold  ·  gc_ack  ·  bar_done, bar_res  ·  other processors' writes (spi)  ·  roots  ·  alloc_ptr</text>
+<path d="M 260 398 L 260 456" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+<path d="M 720 398 L 720 456" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+<path d="M 1420 398 L 1420 456" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+<path d="M 210 506 L 210 538" fill="none" stroke="#2563EB" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+<rect x="60" y="540" width="300" height="280" rx="8" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+<rect x="60" y="540" width="300" height="5" rx="2" fill="#2563EB" stroke="#2563EB" stroke-width="0"/>
+<text x="74" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#1E3A8A" text-anchor="start">Heap port arbiter</text>
+<text x="74" y="583" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#2563EB" text-anchor="start">one way into memory</text>
+<circle cx="77" cy="602.5" r="2" fill="#2563EB"/>
+<text x="85" y="606" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The heap answers one request each cycle.</text>
+<circle cx="77" cy="621.9" r="2" fill="#2563EB"/>
+<text x="85" y="625.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">Processors take turns, starting from the one</text>
+<text x="85" y="638.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">after the last served.</text>
+<text x="85" y="651.6999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#1E3A8A" text-anchor="start">rr · sel</text>
+<circle cx="77" cy="666.6999999999999" r="2" fill="#2563EB"/>
+<text x="85" y="670.1999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The collector goes first while it holds a word it</text>
+<text x="85" y="683.5999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">has just read, or while a processor is waiting</text>
+<text x="85" y="696.9999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">for it.</text>
+<text x="85" y="709.8999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#1E3A8A" text-anchor="start">g_lock · gc_waiting</text>
+<circle cx="77" cy="724.8999999999999" r="2" fill="#2563EB"/>
+<text x="85" y="728.3999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">cons is two writes: no other processor may begin</text>
+<text x="85" y="741.7999999999998" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">a cell between them.</text>
+<text x="85" y="754.6999999999998" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#1E3A8A" text-anchor="start">alloc_busy · alloc_owner</text>
+<circle cx="77" cy="769.6999999999998" r="2" fill="#2563EB"/>
+<text x="85" y="773.1999999999998" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">xchg is a read and a write: nobody else is served</text>
+<text x="85" y="786.5999999999998" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">between them.</text>
+<text x="85" y="799.4999999999998" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#1E3A8A" text-anchor="start">c_lock</text>
+<path d="M 525 506 L 525 538" fill="none" stroke="#D97706" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
+<rect x="375" y="540" width="300" height="280" rx="8" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+<rect x="375" y="540" width="300" height="5" rx="2" fill="#D97706" stroke="#D97706" stroke-width="0"/>
+<text x="389" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#78350F" text-anchor="start">Shared special registers</text>
+<text x="389" y="583" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#D97706" text-anchor="start">one kernel on all of them</text>
+<circle cx="392" cy="602.5" r="2" fill="#D97706"/>
+<text x="400" y="606" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">A write to kstate, seclimit or reserve reaches</text>
+<text x="400" y="619.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">every copy in the same cycle. Of two writes at</text>
+<text x="400" y="632.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">once, the lower-numbered processor's stays.</text>
+<text x="400" y="645.6999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#78350F" text-anchor="start">spw → spi</text>
+<circle cx="392" cy="660.6999999999999" r="2" fill="#D97706"/>
+<text x="400" y="664.1999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">boot starts every processor that has not started,</text>
+<text x="400" y="677.5999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">at the address written, in the secure world.</text>
+<text x="400" y="690.4999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#78350F" text-anchor="start">mts boot, r</text>
+<circle cx="392" cy="705.4999999999999" r="2" fill="#D97706"/>
+<text x="400" y="708.9999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">kick makes a timer interrupt pending on every</text>
+<text x="400" y="722.3999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">other processor (cause 9).</text>
+<text x="400" y="735.2999999999998" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#78350F" text-anchor="start">mts kick, r</text>
+<circle cx="392" cy="750.2999999999998" r="2" fill="#D97706"/>
+<text x="400" y="753.7999999999998" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">wait holds a processor until an interrupt is</text>
+<text x="400" y="767.1999999999998" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">pending for it.</text>
+<text x="400" y="780.0999999999998" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#78350F" text-anchor="start">mts wait, r</text>
+<path d="M 840 506 L 840 538" fill="none" stroke="#475569" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+<rect x="690" y="540" width="300" height="280" rx="8" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.5"/>
+<rect x="690" y="540" width="300" height="5" rx="2" fill="#475569" stroke="#475569" stroke-width="0"/>
+<text x="704" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#334155" text-anchor="start">Stopping</text>
+<text x="704" y="583" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#475569" text-anchor="start">one result</text>
+<circle cx="707" cy="602.5" r="2" fill="#475569"/>
+<text x="715" y="606" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">halt on any processor, or a fault in the secure</text>
+<text x="715" y="619.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">world on any processor, stops them all.</text>
+<text x="715" y="632.3" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#334155" text-anchor="start">stop_all → hold</text>
+<circle cx="707" cy="647.3" r="2" fill="#475569"/>
+<text x="715" y="650.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The others finish the instruction they are on and</text>
+<text x="715" y="664.1999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">hold.</text>
+<circle cx="707" cy="680.0999999999999" r="2" fill="#475569"/>
+<text x="715" y="683.5999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The machine's result is what the processor that</text>
+<text x="715" y="696.9999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">stopped it has in r1.</text>
+<text x="715" y="709.8999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#334155" text-anchor="start">halted · trapped · cause</text>
+<path d="M 1155 506 L 1155 538" fill="none" stroke="#DC2626" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-red)" marker-end="url(#arr-red)"/>
+<rect x="1005" y="540" width="300" height="280" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+<rect x="1005" y="540" width="300" height="5" rx="2" fill="#DC2626" stroke="#DC2626" stroke-width="0"/>
+<text x="1019" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#7F1D1D" text-anchor="start">Starting a collection</text>
+<text x="1019" y="583" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#DC2626" text-anchor="start">every processor between two instructions</text>
+<rect x="1019" y="593" width="58" height="18" rx="9" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+<text x="1048" y="605.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" font-weight="700" fill="#7F1D1D" text-anchor="middle">IDLE</text>
+<path d="M 1079 602 L 1095 602" fill="none" stroke="#DC2626" stroke-width="1.4" stroke-linejoin="round" marker-end="url(#arr-red)"/>
+<rect x="1097" y="593" width="58" height="18" rx="9" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+<text x="1126" y="605.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" font-weight="700" fill="#7F1D1D" text-anchor="middle">STOP</text>
+<path d="M 1157 602 L 1173 602" fill="none" stroke="#DC2626" stroke-width="1.4" stroke-linejoin="round" marker-end="url(#arr-red)"/>
+<rect x="1175" y="593" width="58" height="18" rx="9" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+<text x="1204" y="605.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" font-weight="700" fill="#7F1D1D" text-anchor="middle">RUN</text>
+<text x="1255" y="605.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" font-weight="600" fill="#7F1D1D" text-anchor="start">cst</text>
+<circle cx="1022" cy="628.5" r="2" fill="#DC2626"/>
+<text x="1030" y="632" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The processor that needs a collection asks and</text>
+<text x="1030" y="645.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">waits.</text>
+<text x="1030" y="658.3" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#7F1D1D" text-anchor="start">gc_start</text>
+<circle cx="1022" cy="673.3" r="2" fill="#DC2626"/>
+<text x="1030" y="676.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The others are told to hold: each finishes its</text>
+<text x="1030" y="690.1999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">instruction and stops before the next.</text>
+<text x="1030" y="703.0999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#7F1D1D" text-anchor="start">hold → parked</text>
+<circle cx="1022" cy="718.0999999999999" r="2" fill="#DC2626"/>
+<text x="1030" y="721.5999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">When all have stopped, the collector starts.</text>
+<text x="1030" y="734.4999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#7F1D1D" text-anchor="start">start_now · gc_ack</text>
+<circle cx="1022" cy="749.4999999999999" r="2" fill="#DC2626"/>
+<text x="1030" y="752.9999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">Several ask in one cycle: the next in number</text>
+<text x="1030" y="766.3999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">after the one served last goes first.</text>
+<text x="1030" y="779.2999999999998" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#7F1D1D" text-anchor="start">gc_last · req_next</text>
+<path d="M 1470 506 L 1470 538" fill="none" stroke="#7C3AED" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)"/>
+<rect x="1320" y="540" width="300" height="280" rx="8" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.5"/>
+<rect x="1320" y="540" width="300" height="5" rx="2" fill="#7C3AED" stroke="#7C3AED" stroke-width="0"/>
+<text x="1334" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#4C1D95" text-anchor="start">Read barrier, one at a time</text>
+<text x="1334" y="583" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#7C3AED" text-anchor="start">during a background collection</text>
+<circle cx="1337" cy="602.5" r="2" fill="#7C3AED"/>
+<text x="1345" y="606" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">A processor that loads a pointer to a cell not</text>
+<text x="1345" y="619.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">yet moved hands it to the collector and waits for</text>
+<text x="1345" y="632.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">the new address.</text>
+<text x="1345" y="645.6999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#4C1D95" text-anchor="start">bar_req · bar_word</text>
+<circle cx="1337" cy="660.6999999999999" r="2" fill="#7C3AED"/>
+<text x="1345" y="664.1999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The collector answers one processor at a time.</text>
+<text x="1345" y="677.5999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">The others wait their turn.</text>
+<text x="1345" y="690.4999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#4C1D95" text-anchor="start">bar_owner · bar_res · bar_done</text>
+<circle cx="1337" cy="705.4999999999999" r="2" fill="#7C3AED"/>
+<text x="1345" y="708.9999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">Registers therefore only ever hold pointers into</text>
+<text x="1345" y="722.3999999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">the new half.</text>
+<rect x="20" y="896" width="1640" height="232" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="38" y="916" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#334155" text-anchor="start">ALL PROCESSORS SHARE</text>
+<rect x="60" y="930" width="930" height="184" rx="8" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="1.5"/>
+<text x="74" y="954" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#134E4A" text-anchor="start">Heap memory system</text>
+<text x="232" y="954" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#0D9488" text-anchor="start">cons64_memsys</text>
+<rect x="74" y="968" width="150" height="56" rx="5" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.3"/>
+<text x="149.0" y="986" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="800" fill="#7F1D1D" text-anchor="middle">sec_map</text>
+<text x="149.0" y="1001" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#7F1D1D" text-anchor="middle">1 secure bit per cell</text>
+<text x="149.0" y="1015" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#64748B" text-anchor="middle">kept in cons64_top.v</text>
+<rect x="244" y="968" width="130" height="56" rx="5" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3"/>
+<text x="309.0" y="986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#134E4A" text-anchor="middle">L1</text>
+<text x="309.0" y="1001" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#134E4A" text-anchor="middle">64 words</text>
+<text x="309.0" y="1015" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#64748B" text-anchor="middle">1 cycle</text>
+<path d="M 226 996 L 242 996" fill="none" stroke="#0D9488" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arr-teal)"/>
+<rect x="394" y="968" width="130" height="56" rx="5" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3"/>
+<text x="459.0" y="986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#134E4A" text-anchor="middle">L2</text>
+<text x="459.0" y="1001" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#134E4A" text-anchor="middle">256 words</text>
+<text x="459.0" y="1015" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#64748B" text-anchor="middle">+2 cycles</text>
+<path d="M 376 996 L 392 996" fill="none" stroke="#0D9488" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arr-teal)"/>
+<rect x="544" y="968" width="130" height="56" rx="5" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3"/>
+<text x="609.0" y="986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#134E4A" text-anchor="middle">L3</text>
+<text x="609.0" y="1001" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#134E4A" text-anchor="middle">1,024 words</text>
+<text x="609.0" y="1015" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#64748B" text-anchor="middle">+6 cycles</text>
+<path d="M 526 996 L 542 996" fill="none" stroke="#0D9488" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arr-teal)"/>
+<rect x="694" y="968" width="282" height="56" rx="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3"/>
+<text x="835.0" y="986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#334155" text-anchor="middle">Heap RAM</text>
+<text x="835.0" y="1001" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#334155" text-anchor="middle">2^AW words in two halves</text>
+<text x="835.0" y="1015" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#64748B" text-anchor="middle">+30 cycles</text>
+<path d="M 676 996 L 692 996" fill="none" stroke="#0D9488" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arr-teal)"/>
+<rect x="244" y="1034" width="430" height="30" rx="5" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3" stroke-dasharray="5 3"/>
+<text x="256" y="1053.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="800" fill="#134E4A" text-anchor="start">Stride predictor</text>
+<text x="352" y="1053.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#334155" text-anchor="start">learns from each processor's pc; fetches the next cells ahead</text>
+<text x="74" y="1082" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">One set of caches for all. The processors allocate from one pointer, so the cells of two lists built at the same time alternate in memory, and one processor's miss holds</text>
+<text x="74" y="1095.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">up every processor.</text>
+<text x="694" y="1047" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#64748B" text-anchor="start">A normal-world request for a secure cell never reaches</text>
+<text x="694" y="1059.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#64748B" text-anchor="start">the port (mem_fault).</text>
+<rect x="1005" y="930" width="615" height="184" rx="8" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.5"/>
+<text x="1019" y="954" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="800" fill="#4C1D95" text-anchor="start">Collector</text>
+<text x="1104" y="954" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.3" font-weight="600" fill="#7C3AED" text-anchor="start">cons64_gc</text>
+<circle cx="1022" cy="972.5" r="2" fill="#7C3AED"/>
+<text x="1030" y="976" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">One state machine, copying live cells from one half of the heap to the other, one word at a time however</text>
+<text x="1030" y="989.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">many processors make garbage.</text>
+<circle cx="1022" cy="1005.3" r="2" fill="#7C3AED"/>
+<text x="1030" y="1008.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">One allocation pointer for all processors.</text>
+<text x="1030" y="1021.6999999999999" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#4C1D95" text-anchor="start">alloc_ptr · alloc_full · alloc_low</text>
+<circle cx="1022" cy="1036.6999999999998" r="2" fill="#7C3AED"/>
+<text x="1030" y="1040.1999999999998" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">Roots, in order: the asking processor's normal-world registers, every other register of every processor,</text>
+<text x="1030" y="1053.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#1E293B" text-anchor="start">then kstate. That is 32 more registers to redirect for each processor.</text>
+<text x="1030" y="1066.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" font-weight="600" fill="#4C1D95" text-anchor="start">root_cpu · root_idx</text>
+<path d="M 214 822 L 214 928" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
+<text x="206" y="876" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#1E3A8A" text-anchor="end">one request</text>
+<text x="206" y="888" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#1E3A8A" text-anchor="end">each cycle</text>
+<path d="M 250 928 L 250 822" fill="none" stroke="#0D9488" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arr-teal)"/>
+<text x="258" y="876" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#134E4A" text-anchor="start">mem_rdata</text>
+<text x="258" y="888" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#134E4A" text-anchor="start">mem_stall</text>
+<path d="M 1040 928 L 1040 856 L 320 856 L 320 822" fill="none" stroke="#7C3AED" stroke-width="2.0" stroke-linejoin="round" marker-end="url(#arr-purple)"/>
+<text x="680" y="851" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#4C1D95" text-anchor="middle">the collector's own reads and writes: it takes the cycles no processor uses</text>
+<text x="680" y="870" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#7C3AED" text-anchor="middle">g_re · g_we · g_addr  →  the arbiter's other requester</text>
+<path d="M 1100 822 L 1100 928" fill="none" stroke="#DC2626" stroke-width="2.0" stroke-linejoin="round" marker-end="url(#arr-red)"/>
+<text x="1108" y="876" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#7F1D1D" text-anchor="start">start · start_cpu</text>
+<text x="1108" y="888" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#7F1D1D" text-anchor="start">start_full</text>
+<path d="M 1250 928 L 1250 822" fill="none" stroke="#7C3AED" stroke-width="2.0" stroke-linejoin="round" marker-end="url(#arr-purple)"/>
+<text x="1258" y="876" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#4C1D95" text-anchor="start">gc_idle</text>
+<text x="1258" y="888" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="600" fill="#4C1D95" text-anchor="start">gc_go</text>
+<path d="M 1420 822 L 1420 928" fill="none" stroke="#7C3AED" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)"/>
+<text x="1428" y="876" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#4C1D95" text-anchor="start">pointer in, new</text>
+<text x="1428" y="888" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#4C1D95" text-anchor="start">address out</text>
+<path d="M 1622 1050 L 1641 1050 L 1641 481 L 1622 481" fill="none" stroke="#7C3AED" stroke-width="2.0" stroke-linejoin="round" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)"/>
+<text x="1636" y="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#4C1D95" text-anchor="middle" transform="rotate(-90 1636 700)">roots: the collector reads and rewrites every register of every processor</text>
+<rect x="20" y="1140" width="1640" height="68" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="38" y="1160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#334155" text-anchor="start">WHAT IT COSTS</text>
+<text x="38" y="1176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#64748B" text-anchor="start">four copies of one program,</text>
+<text x="38" y="1189" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#64748B" text-anchor="start">four processors against one</text>
+<rect x="220" y="1150" width="345" height="48" rx="6" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+<text x="234" y="1181" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="17" font-weight="800" fill="#065F46" text-anchor="start">4.01x</text>
+<text x="308" y="1170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="700" fill="#065F46" text-anchor="start">Work that stays in registers</text>
+<text x="308" y="1185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#475569" text-anchor="start">ideal heap; 3.40x behind the caches</text>
+<rect x="578" y="1150" width="345" height="48" rx="6" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+<text x="592" y="1181" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="17" font-weight="800" fill="#78350F" text-anchor="start">1.37x</text>
+<text x="666" y="1170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="700" fill="#78350F" text-anchor="start">Building and adding up lists</text>
+<text x="666" y="1185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#475569" text-anchor="start">ideal heap: one port caps the gain</text>
+<rect x="936" y="1150" width="345" height="48" rx="6" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="950" y="1181" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="17" font-weight="800" fill="#7F1D1D" text-anchor="start">0.75x</text>
+<text x="1024" y="1170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="700" fill="#7F1D1D" text-anchor="start">The same lists behind the caches</text>
+<text x="1024" y="1185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#475569" text-anchor="start">slower than on one processor</text>
+<rect x="1294" y="1150" width="345" height="48" rx="6" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="1308" y="1181" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" font-weight="800" fill="#334155" text-anchor="start">NCPU = 1</text>
+<text x="1398" y="1170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="700" fill="#334155" text-anchor="start">Cycle for cycle the machine</text>
+<text x="1398" y="1185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#475569" text-anchor="start">with a single processor</text>
+</svg>
