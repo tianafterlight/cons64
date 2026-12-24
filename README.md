@@ -26,7 +26,10 @@ machines elegant, and to fix the things that have aged badly.
 ## Status
 
 **Early, simulation only.** The design passes its test suite in Icarus Verilog
-and is clean under `verilator --lint-only -Wall`. It has not been synthesized or
+and is clean under `verilator --lint-only -Wall`. A second, random
+testbench compares it instruction by instruction with a reference model
+until a coverage plan of 911 bins is closed; see
+[Verification](docs/ARCHITECTURE.md#random-instructions-against-a-model). It has not been synthesized or
 run on an FPGA. The cache latencies are model parameters, not measurements of
 real memory. The Lisp is a small subset with no closures, strings or
 division yet; [docs/LISP.md](docs/LISP.md) lists what is and is not there.
@@ -63,7 +66,8 @@ Full details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/OS.md](d
 
 ## Try it
 
-You need Icarus Verilog and Python 3. Verilator is optional, for linting.
+You need Icarus Verilog and Python 3. Verilator is optional, for linting
+and for code coverage; cocotb is optional, for the random testbench.
 
 ```bash
 brew install icarus-verilog
@@ -119,6 +123,21 @@ interrupted at random points:
 
 ```bash
 make fuzz-os
+```
+
+To run random programs of single instructions against the reference model,
+until the coverage plan is closed (this needs cocotb; see
+[verif/README.md](verif/README.md)):
+
+```bash
+make cocotb
+```
+
+To do that under Verilator and measure how much of the hardware's source
+the programs reach:
+
+```bash
+make coverage
 ```
 
 To measure what the caches and the stride predictor do to a list walk:
@@ -300,10 +319,10 @@ up, 40 times. The time slice is 2,000 instructions.
 |---|---|---|---|---|---|---|
 | Registers | Ideal | 703,791 | 350,093 | 2.01x | 175,647 | 4.01x |
 | | Caches | 961,964 | 496,390 | 1.94x | 282,718 | 3.40x |
-| Calls | Ideal | 297,998 | 229,927 | 1.30x | 221,797 | 1.34x |
-| | Caches | 1,009,761 | 1,110,603 | 0.91x | 1,310,807 | 0.77x |
-| Lists | Ideal | 688,547 | 521,055 | 1.32x | 509,198 | 1.35x |
-| | Caches | 2,147,866 | 2,333,039 | 0.92x | 2,867,991 | 0.75x |
+| Calls | Ideal | 297,998 | 229,929 | 1.30x | 221,797 | 1.34x |
+| | Caches | 1,009,761 | 1,106,487 | 0.91x | 1,304,164 | 0.77x |
+| Lists | Ideal | 688,547 | 521,055 | 1.32x | 503,554 | 1.37x |
+| | Caches | 2,147,866 | 2,333,039 | 0.92x | 2,873,154 | 0.75x |
 
 Work that stays in registers scales with the number of processors. Work
 that allocates does not, and behind the caches four processors finish
@@ -352,6 +371,7 @@ them.
 | `tools/bench_cache.py` | List-walk measurement across memory layouts and cache settings |
 | `tools/bench_gc.py` | Background collection against stopping the processor, across heap sizes |
 | `tools/bench_smp.py` | The same programs on one, two and four processors |
+| `verif/` | The cocotb testbench: reference model, random program generator, coverage plan, and a check that it notices broken designs |
 | `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds, several processors |
 | `docs/architecture.svg` | Full hardware, memory hierarchy, dual-world and toolchain architecture diagram |
@@ -382,6 +402,14 @@ them.
    allocate from, so that they stop taking turns at one port and stop
    scattering each other's lists. Then let more than one processor into
    the kernel at a time.
+10. Bound the wait for memory with several processors. Under random
+    testing one `cons` waited 20,341 cycles through one collection after
+    another while a second processor kept allocating. It looks as if the
+    others take what a collection frees before the processor that waited
+    for it gets there; that has not been analysed.
+11. Close the gaps the random testbench leaves: programs in which
+    processors share cells, and a formal proof of the rules in
+    `rtl/cons64_top.v`.
 
 ## Lineage
 

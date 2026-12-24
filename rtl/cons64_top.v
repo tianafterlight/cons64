@@ -15,6 +15,9 @@
 //     and they stay stopped until the collector lets the program go on: at
 //     the end of a full collection, or once the roots of a background one
 //     have been redirected.
+//   - Cores that ask for a collection in the same cycle get theirs in turn,
+//     and one that has been waiting for the collector to be free is not
+//     overtaken by one that arrives as it becomes free.
 //   - HALT, or a fault in the secure world, on any core stops them all.
 `include "cons64_defs.vh"
 
@@ -84,7 +87,7 @@ module cons64_top #(
     wire [64*NCPU-1:0]  c_wdata;
     wire [NCPU-1:0]     mem_fault;
     wire [NCPU-1:0]     alloc_bump;
-    wire [NCPU-1:0]     gc_start, gc_full, gc_ack, gc_waiting;
+    wire [NCPU-1:0]     gc_start, gc_full, gc_ack, gc_waiting, gc_wish;
     wire [NCPU-1:0]     bar_req, bar_done;
     wire [64*NCPU-1:0]  bar_word;
     wire [64*NCPU-1:0]  root_rdata;
@@ -196,27 +199,46 @@ module cons64_top #(
     // running with the others stopped. A core that asks while every other
     // core is already stopped (not started yet, say) gets its collection at
     // once, as a single core always does.
+    //
+    // Two rules keep one core from being kept waiting by the others for
+    // ever. Of several that ask in one cycle, the one chosen is the next in
+    // order after the core that was served last (tests/mp_gc_turn.s). And a
+    // core that found the collector busy takes a cycle, once it is free, to
+    // come back and ask (`gc_wish`); nobody's request is taken in that
+    // cycle, or a core that asks the moment the collector is free, every
+    // time, would always be ahead of it. The second rule is a precaution:
+    // no test has needed it yet.
     localparam C_IDLE = 2'd0, C_STOP = 2'd1, C_RUN = 2'd2;
     reg  [1:0]      cst;
     reg  [CW-1:0]   cinit;
+    reg  [CW-1:0]   gc_last;          // whose collection ran last
     wire            stop_all = (|c_halted) || (|c_trapped);
-    wire [CW-1:0]   req_lo   = lowest(gc_start);
-    wire [CW-1:0]   asker    = (cst == C_IDLE) ? req_lo : cinit;
+    wire            wish_any = |gc_wish;
+    reg  [CW-1:0]   req_next;
+    integer q;
+    always @* begin
+        req_next = lowest(gc_start);
+        for (q = NCPU - 1; q >= 0; q = q - 1)
+            if (gc_start[q] && (q[CW-1:0] > gc_last)) req_next = q[CW-1:0];
+    end
+    wire [CW-1:0]   asker    = (cst == C_IDLE) ? req_next : cinit;
     wire [NCPU-1:0] asker_1h = {{(NCPU-1){1'b0}}, 1'b1} << asker;
     wire            all_parked = &(parked | asker_1h);
-    wire            start_now  = (cst != C_RUN) && gc_start[asker] && all_parked;
+    wire            start_now  = (cst != C_RUN) && gc_start[asker] && all_parked && !wish_any;
     assign gc_ack = start_now ? asker_1h : {NCPU{1'b0}};
     assign hold   = {NCPU{stop_all}} |
                     ((cst == C_IDLE) ? {NCPU{1'b0}} : ~({{(NCPU-1){1'b0}}, 1'b1} << cinit));
 
     always @(posedge clk) begin
         if (rst) begin
-            cst   <= C_IDLE;
-            cinit <= {CW{1'b0}};
+            cst     <= C_IDLE;
+            cinit   <= {CW{1'b0}};
+            gc_last <= {CW{1'b0}};
         end else begin
+            if (start_now) gc_last <= asker;
             case (cst)
-            C_IDLE: if (|gc_start) begin
-                        cinit <= req_lo;
+            C_IDLE: if ((|gc_start) && !wish_any) begin
+                        cinit <= req_next;
                         cst   <= start_now ? C_RUN : C_STOP;
                     end
             C_STOP: if (!gc_start[cinit]) cst <= C_IDLE;
@@ -268,7 +290,7 @@ module cons64_top #(
             .ulive(ulive), .reserve(c_reserve[AW*gi +: AW]), .alloc_bump(alloc_bump[gi]),
             .gc_start(gc_start[gi]), .gc_full(gc_full[gi]), .gc_ack(gc_ack[gi]),
             .gc_idle(gc_idle), .gc_go(gc_go), .gc_want(gc_want), .gc_slow(gc_slow),
-            .gc_space(gc_space), .gc_waiting(gc_waiting[gi]),
+            .gc_space(gc_space), .gc_waiting(gc_waiting[gi]), .gc_wish(gc_wish[gi]),
             .bar_req(bar_req[gi]), .bar_word(bar_word[64*gi +: 64]),
             .bar_done(bar_done[gi]), .bar_res(bar_res),
             .hold(hold[gi]), .parked(parked[gi]), .mem_lock(c_lock[gi]),
