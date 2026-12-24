@@ -5,3 +5,5 @@ __pycache__/
 sim_build/
 verif/failures/
 verif/coverage.txt
+layout/runs/
+.claude/

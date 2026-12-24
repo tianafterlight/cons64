@@ -31,8 +31,10 @@ testbench compares it instruction by instruction with a reference model
 until a coverage plan of 1,365 bins is closed, counted for each
 instruction against each module of the hardware and compared with a
 recorded baseline on every run; see
-[Verification](docs/ARCHITECTURE.md#random-instructions-against-a-model). It has not been synthesized or
-run on an FPGA. The cache latencies are model parameters, not measurements of
+[Verification](docs/ARCHITECTURE.md#random-instructions-against-a-model). Its smallest
+configuration has been placed and routed in the SKY130 process, to look at
+and not to fabricate; see [layout/](layout/README.md). It has not been run
+on an FPGA. The cache latencies are model parameters, not measurements of
 real memory. The Lisp is a small subset with no closures, strings or
 division yet; [docs/LISP.md](docs/LISP.md) lists what is and is not there.
 The kernel is small too: several programs, time slicing, messages and
@@ -384,6 +386,7 @@ them.
 | `tools/bench_gc.py` | Background collection against stopping the processor, across heap sizes |
 | `tools/bench_smp.py` | The same programs on one, two and four processors |
 | `verif/` | The cocotb testbench: reference model, random program generator, coverage plan, and a check that it notices broken designs |
+| `layout/` | The smallest whole machine placed and routed in SKY130: configuration, pictures of the layout, and a viewer that shows it layer by layer |
 | `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds, several processors |
 | `docs/architecture.svg` | Full hardware, memory hierarchy, dual-world and toolchain architecture diagram |
