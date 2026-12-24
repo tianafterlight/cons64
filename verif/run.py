@@ -7,6 +7,7 @@
     verif/run.py --seed 4711 --seeds 1 --config caches     one program again
     verif/run.py --sim verilator --code-coverage           line and toggle coverage too
     verif/run.py --asm tests/xchg.s --config ideal         a program of your own
+    verif/run.py --update-baseline     record this run's coverage as the baseline
 
 Needs cocotb (pip install -r verif/requirements.txt) and Icarus Verilog or
 Verilator. Exit status is 0 only if every program matched the reference
@@ -14,6 +15,12 @@ model and every bin of the coverage plan was hit, except those listed with
 a reason in waivers.py. With --config, --seeds or --asm the plan is not
 expected to close, so holes are reported but do not fail the run unless
 --closed is given.
+
+A whole run is also compared with verif/baseline.json, the coverage of an
+earlier run: a bin that was reached then and is not now fails the run, and
+so does a module whose line, branch or condition coverage has gone down
+(when --code-coverage measures it). A bin reached much less often than
+before is reported. The baseline changes only with --update-baseline.
 
 A failure leaves the program, the last events and the model's registers in
 verif/failures/, and prints the command that runs that one program again.
@@ -67,6 +74,12 @@ CONFIGS = {
     "smp4-caches":   ({"AW": 10, "CACHE": 1, "NCPU": 4}, 1, 80000),
     # very short programs that end in a fault in the secure world; see gen.py
     "faults":        ({"AW": 6, "CACHE": 0, "GEN": "brief"}, 12, 5000),
+    # a list walked in a loop, which is what the stride predictor is for
+    "walks":         (dict(TINY, AW=7, GEN="walk"), 1, 30000),
+    "walks-smp3":    (dict(TINY, AW=8, NCPU=3, GC_EAGER=1, GEN="walk"), 1, 40000),
+    # a collection at every allocation: the processors stop each other all
+    # the time, in front of every kind of instruction
+    "smp2-eager":    ({"AW": 8, "CACHE": 0, "NCPU": 2, "GC_EAGER": 1}, 2, 30000),
 }
 NOT_HARDWARE = ("GEN",)   # settings for the generator, not Verilog parameters
 DEFAULTS = {"AW": 8, "NCPU": 1, "CACHE": 1, "CONCURRENT": 1, "GC_EAGER": 0, "SEC_CHECK": 3}
@@ -154,7 +167,7 @@ def code_coverage_report(work, build_root, rtl_dir, out_dir):
     for base, _, files in os.walk(work):
         dats += [os.path.join(base, f) for f in files if f == "coverage.dat"]
     if not dats:
-        return "no coverage.dat files were written"
+        return "no coverage.dat files were written", None
     merged = os.path.join(work, "merged.dat")
     subprocess.run(["verilator_coverage", "--write", merged] + dats, check=True,
                    stdout=subprocess.DEVNULL)
@@ -185,6 +198,9 @@ def code_coverage_report(work, build_root, rtl_dir, out_dir):
                 points.items(), key=lambda kv: (kv[0][1], kv[0][0], int(kv[0][2] or 0))):
             if not count and kind != "v_toggle":
                 f.write("%s:%s  %s  %s\n" % (name, line, names.get(kind, kind), what or ""))
+    code = {}
+    for (name, kind), (hit, total) in table.items():
+        code.setdefault(name, {})[kind] = [hit, total]
     lines = ["%-20s %-10s %8s %8s %7s" % ("file", "kind", "hit", "points", "")]
     totals = {}
     for (name, kind), (hit, total) in sorted(table.items()):
@@ -197,7 +213,60 @@ def code_coverage_report(work, build_root, rtl_dir, out_dir):
     lines.append("annotated source: %s" % out_dir)
     lines.append("lines, branches and conditions never reached: %s" %
                  os.path.join(work, "uncovered.txt"))
-    return "\n".join(lines)
+    return "\n".join(lines), code
+
+
+def against_baseline(base, cov, code):
+    """Compare this run with the recorded one. Returns (what was lost, which
+    fails the run; what is only worth knowing)."""
+    lost, notes = [], []
+    weaker, gained = [], 0
+    for grp, bins in base["bins"].items():
+        now = cov.goal.get(grp, {})
+        for name, before in bins.items():
+            if not before:
+                continue
+            n = now.get(name)
+            if n is None:
+                lost.append("%s / %s  (no longer in the plan)" % (grp, name))
+            elif not n:
+                lost.append("%s / %s  (reached %d times before)" % (grp, name, before))
+            elif before >= 20 and n * 4 < before:
+                weaker.append("%s / %s  (%d times, was %d)" % (grp, name, n, before))
+    for grp, bins in cov.goal.items():
+        was = base["bins"].get(grp, {})
+        gained += sum(1 for name, n in bins.items() if n and not was.get(name))
+    if gained:
+        notes.append("%d bins reached that the baseline does not have" % gained)
+    for text in weaker[:20]:
+        notes.append("reached much less often: " + text)
+    if len(weaker) > 20:
+        notes.append("... and %d more reached much less often" % (len(weaker) - 20))
+    if code and base.get("code"):
+        for name, kinds in sorted(base["code"].items()):
+            for kind, (hit, total) in sorted(kinds.items()):
+                if kind == "toggle":
+                    continue          # reported, but too noisy to hold a run to
+                h, t = code.get(name, {}).get(kind, (0, 0))
+                before, now = 100.0 * hit / total, (100.0 * h / t if t else 0.0)
+                if now < before - 0.05:
+                    lost.append("%s %s coverage  (%.1f%%, was %.1f%%)" % (name, kind, now, before))
+    return lost, notes
+
+
+def write_baseline(path, cov, programs, code):
+    old = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            old = json.load(f)
+    data = {"what": "coverage of a whole run of verif/run.py; see verif/README.md",
+            "programs": programs,
+            "bins": {grp: dict(bins) for grp, bins in cov.goal.items()},
+            # code coverage is only measured under Verilator: keep the last one
+            "code": code or old.get("code", {})}
+    with open(path, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=False)
+        f.write("\n")
 
 
 def main():
@@ -221,6 +290,10 @@ def main():
                     help="where to write the coverage report")
     ap.add_argument("--failures", default=FAILDIR,
                     help="folder for the programs that fail (emptied first)")
+    ap.add_argument("--baseline", default=os.path.join(HERE, "baseline.json"),
+                    help="the recorded coverage a whole run is compared with")
+    ap.add_argument("--update-baseline", action="store_true",
+                    help="record this run's coverage as the baseline (a whole, passing run)")
     ap.add_argument("--list", action="store_true", help="list the configurations")
     args = ap.parse_args()
 
@@ -323,8 +396,9 @@ def main():
 
     waived = {key: why for key, why in waivers.WAIVED.items()}
     report = cov.report(waived)
+    matrix = cov.matrix_report(waived)
     with open(args.report, "w") as f:
-        f.write(report + "\n")
+        f.write(matrix + "\n\n" + report + "\n")
     holes = [h for h in cov.holes() if h not in waived]
     stale = [h for h in waived if cov.goal[h[0]][h[1]]]
     hit, planned = cov.totals()
@@ -339,11 +413,28 @@ def main():
     unplanned = sum(len(b) for b in cov.unplanned.values())
     if unplanned:
         print("    %d things happened that the plan does not list; see the report" % unplanned)
+    print("\n" + matrix)
 
+    code = None
     if args.code_coverage and args.sim == "verilator":
         print("\ncode coverage (Verilator):")
-        print(code_coverage_report(work, build_root, rtl_dir,
-                                   os.path.join(build_root, "annotated")))
+        text, code = code_coverage_report(work, build_root, rtl_dir,
+                                          os.path.join(build_root, "annotated"))
+        print(text)
+
+    lost = []
+    # Only the run the baseline was recorded from can be held to it.
+    everything = not (args.config or args.seeds or args.asm)
+    if everything and os.path.exists(args.baseline) and not args.update_baseline:
+        with open(args.baseline) as f:
+            base = json.load(f)
+        lost, notes = against_baseline(base, cov, code)
+        print("\nagainst the baseline (%s, %d programs): %d lost" % (
+            os.path.relpath(args.baseline), base.get("programs", 0), len(lost)))
+        for text in lost:
+            print("    lost: " + text)
+        for text in notes:
+            print("    " + text)
 
     if failures:
         print("\n%d FAILURES" % len(failures))
@@ -353,6 +444,16 @@ def main():
     if whole and (holes or stale or unplanned):
         print("\nFAILED: the coverage plan is not closed")
         return 1
+    if lost:
+        print("\nFAILED: coverage has gone down since the baseline was recorded. If that is "
+              "meant, record a new one with --update-baseline")
+        return 1
+    if args.update_baseline:
+        if not everything:
+            print("\nthe baseline is only recorded from a whole run; not written")
+            return 1
+        write_baseline(args.baseline, cov, total["programs"], code)
+        print("\nbaseline recorded in %s" % os.path.relpath(args.baseline))
     print("\nPASSED" + ("" if whole else " (coverage not required to close for a partial run)"))
     return 0
 

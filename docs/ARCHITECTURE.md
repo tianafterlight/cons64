@@ -1058,25 +1058,105 @@ caches the newest content of a cell can be in any of three levels, so
 there only the secure marks of the cells the registers point to are
 compared, and a wrong word in the heap is caught when a program loads it.
 
-**Coverage.** `verif/cover.py` lists 911 things that have to be seen
-before a run counts: every instruction in each world, every fault from
-every instruction that can raise it, every combination of operand tags for
-arithmetic and for the cell instructions, branches taken and not taken,
-every special register read and written, every pair of consecutive event
-kinds that can occur, every state of the processor, the collector and each cache level,
-each kind of collection, the read barrier, and what several processors can
-do to each other. A bin nothing reached is a hole, and a hole fails the
-run. One bin is waived, with the reason in `verif/waivers.py`: the
-first-level cache never claims an entry without reading it, because it is
-only ever written one word at a time.
+**Coverage.** `verif/cover.py` lists 1,365 things that have to be seen
+before a run counts, at two levels.
 
-`make cocotb` runs 1,850 programs on 16 configurations of the hardware:
+At the level of the instruction set, 786 of them: every one of the 64
+opcode values, 32 of which are not instructions; every register number in
+each of the three register fields; every instruction in each world; every
+fault from every instruction that can raise it; every combination of
+operand tags for arithmetic and for the cell instructions; branches taken
+and not taken; every special register read and written.
+
+At the level of the hardware, 579, each counted against the module it
+exercises. Most of these are an instruction crossed with something a
+module does:
+
+| Module | What each instruction is crossed with |
+|---|---|
+| `cons64_core` | The states of the processor the instruction can pass through (`car` in LOAD and in BAR, `xchg` in XW, `cons` in CONS2, GCWAIT, GCCHK and GCIDLE, and so on), and a fetch after each instruction that changes the program counter |
+| `cons64_gc` | Completing with the collector idle and during a background collection (`gc` itself completes only as its own collection ends); `cons`, `scons` and `gc` asking for a collection, for each reason; an allocation made to wait for the collector to catch up; a write to the very word a collector step is working on |
+| `cons64_memsys`, `cons64_cache` | Each kind of heap access (the read of `car`, `cdr` and `xchg`; the write of `setcar`, `setcdr` and `xchg`; the two writes of `cons` and of `scons`) answered by the first level, by a line the predictor fetched ahead, by the second level, by the third, and by the heap itself |
+| `cons64_stride` | Each kind of access starting a stream, coming back to the same address, repeating its step, changing its step, and firing a prefetch |
+| `cons64_top` | Each kind of access taken at once, and waiting for another processor's turn, for the collector and for another processor's exchange; the first write of a new cell waiting for another processor's half-made cell; a collection asked for by `cons`, `scons` and `gc` that starts at once, after the others have stopped, and together with another processor's request; every instruction with the processor held in front of it for a collection; every instruction on a processor other than the first |
+
+The rest of the 579 belong to no one instruction: every pair of
+consecutive event kinds that can occur, every state of the processor, the
+collector and each cache level, each kind of collection, the read barrier,
+and what several processors can do to each other.
+
+A bin nothing reached is a hole, and a hole fails the run. Some crossings
+are left out of the plan because the hardware cannot produce them, and the
+bench fails if one of them happens after all: the second write of a `cons`
+is never the first use of a prefetched line, since the first write has
+just used it, and the write of an `xchg` never waits for another
+processor, since the port is locked to it. One bin is waived, with the
+reason in `verif/waivers.py`: the first-level cache never claims an entry
+without reading it, because it is only ever written one word at a time.
+
+`make cocotb` runs 2,050 programs on 19 configurations of the hardware:
 with and without caches, three cache geometries, the collector in each of
-its three modes, each check on secure memory alone, a heap of 16 cells, and
-two, three and four processors. The last run: 2,548,189 events compared
-over 8,336,686 clock cycles, 5,757 comparisons of the whole heap and 2,983
-of the secure marks alone, no mismatch, 910 of 911 bins hit, the one
-waived, none missing.
+its three modes, each check on secure memory alone, a heap of 16 cells,
+two, three and four processors, and lists built and walked behind the
+smallest caches. The last run: 2,902,941 events compared over 11,255,685
+clock cycles, 5,820 comparisons of the whole heap and 3,146 of the secure
+marks alone, no mismatch, 1,364 of 1,365 bins hit, the one waived, none
+missing. Every run prints the count for each instruction against each
+module, bins planned or, where some are missing, how many were hit:
+
+| Instruction | Instruction set | `core` | `gc` | `memsys`, `cache` | `stride` | `top` | All |
+|---|---|---|---|---|---|---|---|
+| `halt` | 2 | 2 | 2 |  |  | 2 | 8 |
+| `li` | 8 | 1 | 2 |  |  | 2 | 13 |
+| `lsym` | 4 | 1 | 2 |  |  | 2 | 9 |
+| `mov` | 15 | 1 | 2 |  |  | 2 | 20 |
+| `add` | 44 | 1 | 2 |  |  | 2 | 49 |
+| `sub` | 44 | 1 | 2 |  |  | 2 | 49 |
+| `mul` | 44 | 1 | 2 |  |  | 2 | 49 |
+| `addi` | 16 | 1 | 2 |  |  | 2 | 21 |
+| `cons` | 17 | 5 | 5 | 9 | 8 | 14 | 58 |
+| `car` | 28 | 3 | 3 | 5 | 5 | 6 | 50 |
+| `cdr` | 28 | 3 | 3 | 5 | 5 | 6 | 50 |
+| `setcar` | 25 | 1 | 3 | 5 | 4 | 6 | 44 |
+| `setcdr` | 25 | 1 | 3 | 5 | 4 | 6 | 44 |
+| `jmp` | 2 | 2 | 2 |  |  | 2 | 8 |
+| `jal` | 3 | 2 | 2 |  |  | 2 | 9 |
+| `jr` | 16 | 2 | 2 |  |  | 2 | 22 |
+| `beq` | 14 | 2 | 2 |  |  | 2 | 20 |
+| `bne` | 14 | 2 | 2 |  |  | 2 | 20 |
+| `blt` | 51 | 2 | 2 |  |  | 2 | 57 |
+| `btag` | 48 | 2 | 2 |  |  | 2 | 54 |
+| `bntag` | 48 | 2 | 2 |  |  | 2 | 54 |
+| `gc` | 2 | 3 | 2 |  |  | 5 | 12 |
+| `lcode` | 3 | 1 | 2 |  |  | 2 | 8 |
+| `scons` | 16 | 5 | 5 | 9 | 8 | 14 | 57 |
+| `svc` | 2 | 1 | 2 |  |  | 2 | 7 |
+| `eret` | 2 | 2 | 2 |  |  | 2 | 8 |
+| `mfs` | 12 | 1 | 2 |  |  | 2 | 17 |
+| `mts` | 63 | 1 | 2 |  |  | 2 | 68 |
+| `getu` | 9 | 1 | 2 |  |  | 2 | 14 |
+| `setu` | 9 | 1 | 2 |  |  | 2 | 14 |
+| `out` | 8 | 1 | 2 |  |  | 2 | 13 |
+| `xchg` | 32 | 4 | 4 | 9 | 9 | 8 | 66 |
+| not an instruction | 4 | 1 | 2 |  |  | 2 | 9 |
+| not one instruction's | 128 | 131 | 52 | 26 of 27 |  | 26 | 363 of 364 |
+| all | 786 | 191 | 130 | 73 of 74 | 43 | 141 | 1364 of 1365 |
+
+The one missing under `memsys` is the waived bin.
+
+**Regression.** `verif/baseline.json` is the coverage of that run: how
+often each bin was reached, and the code coverage of each file in the
+table below. Every whole run is compared with it. A bin the baseline
+reached and the run did not fails the run, even if the plan no longer
+lists it, so a bin cannot be dropped from the plan unnoticed. So does a
+file whose line, branch or condition coverage has gone down. A bin reached
+less than a quarter as often as before is reported and does not fail.
+The baseline changes only when someone runs `make baseline`, and the
+change is then a diff to review. A seed gives the same program every time
+and the two simulators agree to the cycle, so the comparison has no noise
+in it. The counts were recorded with Python 3.14; a version of Python
+whose random number generator chooses differently would write different
+programs, and the baseline would have to be recorded again there.
 
 `make coverage` runs the same under Verilator, which also measures how
 much of the hardware's source the programs exercised. The two simulators
@@ -1126,14 +1206,25 @@ listed under [Details the tables leave out](#details-the-tables-leave-out).
 copies of the hardware, each with one thing broken (an instruction that
 skips a tag check, a comparison that is unsigned, a check on secure memory
 removed, a collector that loses the secure mark, a cache that forgets a
-write, and so on) and runs the bench on each: 37 programs, then 185, then
-740, stopping at the first mismatch. It reported 42 of them, none needing
-more than the 185, and did not report the unchanged hardware. Among the
+write, and so on) and runs the bench on each: 41 programs, then 205, then
+820, stopping at the first mismatch. It reported 42 of them, none needing
+more than the 205, and did not report the unchanged hardware. Among the
 42 is the fault above put back. The one it missed is an `xchg` that lets another
 processor in between its read and its write: that needs two processors
 exchanging with the same cell at the same time, which did not happen in
-740 random programs. The hand-written tests catch it ([Several
+820 random programs. The hand-written tests catch it ([Several
 processors](#several-processors-1)).
+
+That design gets every answer right in all 2,050 programs and still fails
+the regression, on coverage: ten bins the baseline has are never reached,
+because no access ever waits for another processor's exchange, and one
+thing happens that the plan rules out, the write of an `xchg` waiting its
+turn. The column for `cons64_top` reads 131 of 141. This shows that the
+lock has stopped doing anything; it is not a check that an exchange is
+atomic. A second design of the same kind, a stride predictor that never
+fires, cannot be wrong at all: it only makes the caches slower. It too
+has no mismatch, and loses 19 bins, 10 under `cons64_stride` and 9 under
+the caches. `verif/mutants.py --coverage` runs both.
 
 What the model cannot decide is listed in its header: with several
 processors, whether an interrupt from another processor lands before or
@@ -1147,8 +1238,9 @@ Formal proof: everything here is sampling. In the random programs each
 processor builds its own lists, and the only thing that passes from one
 to another is what the kernels leave in `kstate`. Two processors
 exchanging with one cell at the same time does not happen there, and the
-random bench did not notice an `xchg` without its lock; that rests on the
-hand-written tests. Nothing here tests for information leaking through
+random bench's comparison did not notice an `xchg` without its lock. Its
+coverage shows the lock no longer holding anyone up, which is not the same
+as showing an exchange is atomic; that rests on the hand-written tests. Nothing here tests for information leaking through
 timing. Toggle coverage is reported and not closed. The background collector's
 correctness rests on the two checks above and on comparing runs; the
 argument that the pacing rule always finishes a collection in time is

@@ -28,7 +28,9 @@ machines elegant, and to fix the things that have aged badly.
 **Early, simulation only.** The design passes its test suite in Icarus Verilog
 and is clean under `verilator --lint-only -Wall`. A second, random
 testbench compares it instruction by instruction with a reference model
-until a coverage plan of 911 bins is closed; see
+until a coverage plan of 1,365 bins is closed, counted for each
+instruction against each module of the hardware and compared with a
+recorded baseline on every run; see
 [Verification](docs/ARCHITECTURE.md#random-instructions-against-a-model). It has not been synthesized or
 run on an FPGA. The cache latencies are model parameters, not measurements of
 real memory. The Lisp is a small subset with no closures, strings or
@@ -138,6 +140,14 @@ the programs reach:
 
 ```bash
 make coverage
+```
+
+Both compare what they reach with `verif/baseline.json` and fail if
+anything has been lost. After a change that is meant to alter coverage,
+record a new baseline:
+
+```bash
+make baseline
 ```
 
 To measure what the caches and the stride predictor do to a list walk:
