@@ -45,6 +45,10 @@ register-bound work faster: see [the measurements](#more-processors).
 
 ## What is different from the 1980s machines
 
+Each technique in this table was published by others, most of them between
+1978 and 2010. [docs/RELATED_WORK.md](docs/RELATED_WORK.md) lists the work
+each one follows and what, if anything, is new here.
+
 | Weakness of the originals | cons64 today | State |
 |---|---|---|
 | Lists scattered through memory, so walking one is a chain of cache misses | The collector copies each list's cells to consecutive addresses (cdr-chasing). L1, L2 and L3 caches sit in front of the heap, and a stride predictor fetches the next cells of a list before the program reaches them | Done, in simulation |
@@ -393,6 +397,7 @@ them.
 | `docs/multiprocessor.svg` | Several processors: what each one owns, the logic between them, and what they share |
 | `docs/OS.md` | The kernel: system calls, sealed boxes, scheduling, limits |
 | `docs/LISP.md` | The Lisp dialect and how it is compiled |
+| `docs/RELATED_WORK.md` | Published work each part follows, with DOIs, and which combinations turned up no prior paper |
 
 ## Roadmap
 
@@ -439,6 +444,9 @@ them.
   collector's progress to allocation.
 - David Moon, *Garbage Collection in a Large Lisp System* (1984), for the idea
   that copy order should follow list structure.
+
+[docs/RELATED_WORK.md](docs/RELATED_WORK.md) has the fuller comparison with
+later work, including hardware collectors from 1994 to 2024.
 
 ## License
 
