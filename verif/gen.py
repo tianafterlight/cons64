@@ -816,8 +816,108 @@ class Program:
         return "\n".join(lines) + "\n"
 
 
+def walks(seed, aw, ncpu):
+    """A program of the style "walk": build a list, then walk it again and
+    again with garbage made in between.
+
+    The random programs touch cells in no order, so the stride predictor
+    mostly follows the allocation pointer. This is the pattern it was built
+    for: one instruction reaching the next cell of a list each time round a
+    loop, so that the line it wants has been fetched before it asks. What
+    the loop does to each cell, and whether the cells are secure, is drawn
+    at random, and so is how full the heap is: a list that takes most of it
+    leaves the collector running while the kernel still allocates.
+
+    A list is linked through its cdrs or, in some programs, through its
+    cars. Then the loop knows the next cell before it has touched it, and
+    the first thing to reach that cell's line can be a write to its cdr.
+
+    Some programs end by making a cell, writing to it, dropping it and
+    collecting twice. The next cell is then made at the address of the last
+    write, which the predictor has to take as no step at all.
+
+    Everything runs in the secure world. With several processors each
+    builds and walks a list of its own, of a different length.
+    """
+    rng = random.Random(seed * 7919 + 13)
+    cells = 1 << (aw - 2)                     # cells in one half of the heap
+    # all the lists together fill this much of the heap
+    longest = max(4, int(cells * rng.choice([0.2, 0.4, 0.6, 0.8])) // ncpu - ncpu)
+    length = rng.randint(max(3, longest // 2), longest)
+    rounds = rng.randint(2, 8)
+    garbage = rng.choice([0, 2, cells // 4, cells // 2, cells])
+    make, waste = rng.choice(["cons", "scons"]), rng.choice(["cons", "scons"])
+    touch = rng.choice(["", "car r3, r2", "xchg r4, r2", "setcar r2, r4", "setcar r2, r13",
+                        "car r3, r2\n    setcar r2, r3", "xchg r4, r2\n    xchg r4, r2"])
+    collect = rng.choice(["", "", "gc"])
+    # Garbage is made one cell each time round a loop, or several with
+    # nothing in between. Back to back, the kernel can ask for a cell in the
+    # very cycles in which a background collection is finishing.
+    burst = rng.choice([1, 1, 2, 4])
+    by_car = rng.random() < 0.3
+    ahead = rng.choice(["setcdr r3, r4", "setcdr r3, r4", "cdr r5, r3", ""])
+    again = rng.random() < 0.5
+    lines = ["; seed %d  aw %d  ncpu %d  style walk" % (seed, aw, ncpu),
+             "; list of %d %s cells linked by %s, %d rounds, %d x %d %s cells of garbage "
+             "each, %s" % (length, make, "car" if by_car else "cdr", rounds, garbage, burst,
+                           waste, collect or "no gc"),
+             "    jmp boot", "    jmp boot", "boot:"]
+    if ncpu > 1:
+        lines += ["    lcode r1, start", "    mts boot, r1", "start:"]
+    lines += ["    mov r1, r0",               # the list starts empty
+              "    mfs r6, cpu",
+              "    li r12, %d" % length,
+              "    add r12, r12, r6",          # a different length on each processor
+              "    li r4, 7",
+              "    li r11, 0",
+              "build:",
+              "    %s r1, %s" % (make, "r1, r12" if by_car else "r12, r1"),
+              "    addi r12, r12, -1",
+              "    bne r12, r11, build",
+              "    li r13, %d" % rounds,
+              "round:"]
+    if collect:
+        lines += ["    " + collect]
+    lines += ["    mov r2, r1", "walk:"]
+    if by_car:
+        lines += ["    car r3, r2",
+                  "    btag r3, nil, walked"]
+        if ahead:
+            lines += ["    " + ahead]
+        lines += ["    mov r2, r3",
+                  "    jmp walk",
+                  "walked:"]
+    else:
+        if touch:
+            lines += ["    " + touch]
+        lines += ["    cdr r2, r2",
+                  "    bntag r2, nil, walk"]
+    if garbage:
+        lines += ["    li r12, %d" % garbage,
+                  "waste:"]
+        lines += ["    %s r5, r12, r0" % waste] * burst
+        lines += ["    addi r12, r12, -1",
+                  "    bne r12, r11, waste"]
+    lines += ["    addi r13, r13, -1",
+              "    bne r13, r11, round"]
+    if again:
+        lines += ["    mov r3, r0",
+                  "    mov r5, r0",
+                  "    gc",                       # only the list is left, packed
+                  "    %s r5, r4, r0" % waste,
+                  "    setcar r5, r4",            # the last word written ...
+                  "    mov r5, r0",
+                  "    gc",
+                  "    gc",
+                  "    %s r5, r4, r0" % waste]    # ... is where the next cell goes
+    lines += ["    halt"]
+    return "\n".join(lines) + "\n"
+
+
 def generate(seed, aw=8, ncpu=1, style=None):
     """Assembly text for one random program."""
+    if style == "walk":
+        return walks(seed, aw, ncpu)
     return Program(seed, aw, ncpu, style).text
 
 

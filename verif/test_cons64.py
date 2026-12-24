@@ -53,6 +53,12 @@ from model import MASK60, POINTERS  # noqa: E402
 S_FETCH, S_EXEC, S_LOAD, S_CONS2, S_GCWAIT, S_GCCHK = 0, 1, 2, 3, 4, 5
 S_HALT, S_TRAP, S_BAR, S_GCIDLE, S_PARK, S_XW = 6, 7, 8, 9, 10, 11
 G_IDLE, G_ROOT, G_FWD, G_WRDEST, G_SCAN2 = 0, 1, 2, 7, 10
+C_IDLE, C_FILL = 0, 3            # states of a cache level
+D_MEM = 1                        # the collector's result goes back to the heap
+# States a processor is in only part of the way through an instruction.
+MID_STATES = (S_LOAD, S_CONS2, S_GCWAIT, S_GCCHK, S_BAR, S_GCIDLE, S_XW, S_HALT)
+FIRST_ACCESS = {"car": "car", "cdr": "cdr", "xchg": "xchg read", "setcar": "setcar",
+                "setcdr": "setcdr", "cons": "cons car", "scons": "scons car"}
 ROM_WORDS = 1 << model.PCW
 # Cycles a processor that should be running may go without completing
 # anything. With one processor the longest seen is about 10,000, a
@@ -97,6 +103,7 @@ class Bench:
         if params["CACHE"]:
             ms = dut.memsys.g_cache
             self.caches = [("L1", ms.l1), ("L2", ms.l2), ("L3", ms.l3)]
+            self.predictor = ms.predictor
         self.rom_image = [None] * ROM_WORDS
         self.cov = cover.Coverage()
 
@@ -140,6 +147,12 @@ class Run:
         self.deep_due = False
         self.deep_checks = 0
         self.longest_gap = 0
+        self.gc_full = False
+        self.last_op = [None] * self.ncpu     # what each processor completed last
+        self.acc = [None] * self.ncpu         # its request at the heap port, if it has one
+        self.fill = None                      # the request L1 is fetching a line for
+        self.pf_check = None                  # a request L1 answered last cycle
+        self.held = [False] * self.ncpu
 
     # ---- comparing ----
     def fail(self, text):
@@ -281,6 +294,22 @@ class Run:
         w = "N" if ev.world else "S"
         t = cover.TAGS
         cov.hit("instruction", "%s %s" % (w, ev.case))
+        if ev.case not in ("interrupt", "wrong-world-code"):
+            # the instruction was decoded
+            cov.hit("opcode value", "0x%02X" % (word >> 26))
+            for field, shift in (("d", 22), ("a", 18), ("b", 14)):
+                if field in cover.USES.get(ev.op, ""):
+                    cov.hit("register field", "r%s r%d" % (field, (word >> shift) & 15))
+            cov.hit("instruction in core state", "%s in EXEC" % ev.op)
+            if not self.gc_busy:
+                cov.hit("instruction and collector", "%s with the collector idle" % ev.op)
+            elif not self.gc_full:
+                cov.hit("instruction and collector", "%s during a background collection" % ev.op)
+            else:
+                cov.hit("instruction and collector", "%s as its own collection ends" % ev.op)
+            if i:
+                cov.hit("instruction on another processor", ev.op)
+        self.last_op[i] = "entry" if ev.kind == "kenter" else ev.op
         if ev.cause:
             cov.hit("cause", "%s %s" % (w, model.CAUSE_NAMES[ev.cause]))
         if ev.kind == "retire":
@@ -392,12 +421,10 @@ class Run:
                             else "entry by svc" if ev.cause == model.C_SVC else "entry by fault")
 
     # ---- what the hardware is doing, for coverage ----
-    def sample(self, states, stalls):
+    def sample(self, states, stalls, gstate):
         cov, b, dut = self.cov, self.b, self.dut
-        gstate = self.read(b.gc.state, "gc.state")
-        self.gc_busy = gstate != G_IDLE
         if self.gc_busy:
-            full = self.read(b.gc.full, "gc.full")
+            full = self.gc_full
             cov.hit("collector state", "%s %s" % ("full" if full else "background",
                                                 cover.GC_STATES[gstate]))
             if gstate == G_WRDEST:
@@ -419,19 +446,31 @@ class Run:
             cov.hit("core state", cover.CORE_STATES[state])
             prev = self.prev_state[i]
             if state != prev:
+                opn = None
+                if state in MID_STATES:
+                    opn = model.OPS.get(self.read(h.op, "op"), "illegal")
+                    cov.hit("instruction in core state", "%s in %s" % (
+                        opn, cover.CORE_STATES[state]))
+                elif state == S_FETCH:
+                    cov.hit("instruction in core state", "%s then FETCH" % (
+                        self.last_op[i] or "boot"))
                 if state == S_GCWAIT:
-                    cov.hit("collection", "%s %s" % (
-                        "N" if self.m.cores[i].ns else "S", WHY[self.read(h.gc_why, "gc_why") % 3]))
+                    why = WHY[self.read(h.gc_why, "gc_why") % 3]
+                    cov.hit("collection", "%s %s" % ("N" if self.m.cores[i].ns else "S", why))
+                    cov.hit("instruction and collector", "%s asks: %s" % (opn, why))
+                    if self.ncpu == 1:
+                        cov.hit("collection start", "%s starts at once" % opn)
                     if i:
                         cov.hit("sharing", "asked by a processor other than 0")
                 elif state == S_BAR:
-                    opc = self.read(h.op, "op")
-                    cov.hit("read barrier", model.OPS.get(opc, "?"))
+                    cov.hit("read barrier", opn)
                 elif state == S_GCIDLE:
                     cov.hit("collector work", "program waits for a background collection to end")
                 self.prev_state[i] = state
             if state == S_EXEC and self.gc_busy and self.read(h.pacing, "pacing"):
                 cov.hit("collector work", "program waits for it to catch up")
+                cov.hit("instruction and collector", "%s made to wait for the collector to "
+                        "catch up" % model.OPS.get(self.read(h.op, "op"), "illegal"))
             if stalls[i]:
                 self.stall_run[i] += 1
             elif self.stall_run[i]:
@@ -440,31 +479,152 @@ class Run:
                         "wait 8 to 39" if n < 40 else "wait 40 or more")
                 self.stall_run[i] = 0
 
+        levels = []
         for name, cache in b.caches:
-            cov.hit("cache state", "%s %s" % (name, cover.CACHE_STATES[
-                self.read(cache.state, "cache state")]))
+            levels.append(self.read(cache.state, "cache state"))
+            cov.hit("cache state", "%s %s" % (name, cover.CACHE_STATES[levels[-1]]))
         c_any = self.read(dut.c_any, "c_any")
         if c_any and self.read(dut.g_rq, "g_rq"):
             cov.hit("cache", "collector made to wait by the program")
+        c_rq = self.read(dut.c_rq, "c_rq")
+        self.sample_port(states, levels, c_any, c_rq)
 
         if self.ncpu > 1:
-            c_rq = self.read(dut.c_rq, "c_rq")
             if c_any and not self.read(dut.mem_stall, "mem_stall"):
                 cov.hit("processor", "cpu%d served" % self.read(dut.sel, "sel"))
-            if c_rq:
-                elig = self.read(dut.elig, "elig")
-                if c_rq & ~elig:
-                    if self.read(dut.lock_any, "lock_any"):
-                        cov.hit("sharing", "waits for another's exchange")
-                    else:
-                        cov.hit("sharing", "waits for another's cell to be finished")
-                if elig and self.read(dut.g_first, "g_first"):
-                    cov.hit("sharing", "collector goes first")
-            if self.read(dut.cst, "cst") == 1:
+            if c_rq and self.read(dut.elig, "elig") and self.read(dut.g_first, "g_first"):
+                cov.hit("sharing", "collector goes first")
+            cst = self.read(dut.cst, "cst")
+            if cst == 1:
                 cov.hit("sharing", "others told to stop for a collection")
             asking = self.read(dut.gc_start, "gc_start")
             if asking & (asking - 1):
                 cov.hit("sharing", "two ask for a collection together")
+            if asking:
+                # which instruction is asking, and how its collection starts
+                starting = self.read(dut.start_now, "start_now")
+                first = self.read(dut.asker, "asker")
+                for i in range(self.ncpu):
+                    if not (asking >> i) & 1:
+                        continue
+                    opn = model.OPS.get(self.read(b.cores[i].op, "op"), "illegal")
+                    if i != first:
+                        if cst == 0:
+                            cov.hit("collection start", "%s asks together with another "
+                                    "and waits" % opn)
+                    elif starting:
+                        cov.hit("collection start", "%s starts %s" % (
+                            opn, "after the others have stopped" if cst == 1 else "at once"))
+            # the instruction a processor is stopped in front of
+            hold = self.read(dut.hold, "hold")
+            for i, state in enumerate(states):
+                now = bool((hold >> i) & 1) and state == S_EXEC
+                if now and not self.held[i]:
+                    cov.hit("held before an instruction",
+                            model.OPS.get(self.read(b.cores[i].op, "op"), "illegal"))
+                self.held[i] = now
+
+    def blocked_by(self, i):
+        """Why the port will not take processor i's request whoever's turn
+        it is. Another processor's half-made cell is checked first, so that
+        an exchange is only named when nothing else explains the wait."""
+        dut = self.dut
+        if (self.read(dut.c_alloc, "c_alloc") >> i) & 1 and \
+                self.read(dut.alloc_busy, "alloc_busy") and \
+                self.read(dut.alloc_owner, "alloc_owner") != i:
+            return "another's cell"
+        return "another's exchange"
+
+    def sample_port(self, states, levels, c_any, c_rq):
+        """Follow each processor's request to the heap from the cycle it is
+        made to the cycle it is accepted: which instruction it belongs to,
+        what it waited for at the port, where its line was found, and what
+        the stride predictor made of it."""
+        cov, b, dut = self.cov, self.b, self.dut
+        if self.pf_check:
+            # A request L1 answered at once last cycle. The count of
+            # prefetched lines that were used goes up as it is answered.
+            kind, before = self.pf_check
+            cov.hit("access served from", "%s from %s" % (
+                kind, "a prefetched line" if self.read(dut.pf_used, "pf_used") != before
+                else "L1"))
+            self.pf_check = None
+        sel = self.read(dut.sel, "sel") if c_any else -1
+        stalled = bool(self.read(dut.mem_stall, "mem_stall")) if c_any and levels else False
+        if levels:
+            # A request that L1 does not hold stalls with L1 idle, and L1
+            # leaves idle to fetch its line. Whatever L2 and L3 fetch while
+            # L1 is fetching is for that request.
+            if levels[0] == C_IDLE:
+                self.fill = None
+            elif levels[0] == C_FILL and self.fill is not None:
+                depth = 3 if levels[1] == C_FILL and levels[2] == C_FILL else \
+                    2 if levels[1] == C_FILL else 1
+                self.fill["depth"] = max(self.fill["depth"], depth)
+        if not c_rq:
+            if any(self.acc):
+                self.acc = [None] * self.ncpu
+            return
+        elig = None
+        for i in range(self.ncpu):
+            if not (c_rq >> i) & 1:
+                self.acc[i] = None           # no request, or one withdrawn
+                continue
+            a = self.acc[i]
+            if a is None:
+                opn = model.OPS.get(self.read(b.cores[i].op, "op"), "illegal")
+                kind = "%s cdr" % opn if states[i] == S_CONS2 else \
+                    "xchg write" if states[i] == S_XW else FIRST_ACCESS.get(opn, opn)
+                a = self.acc[i] = {"kind": kind, "waits": set(), "depth": 0}
+            kind = a["kind"]
+            if sel != i:
+                if elig is None:
+                    elig = self.read(dut.elig, "elig")
+                if not (elig >> i) & 1:
+                    why = self.blocked_by(i)
+                    a["waits"].add(why)
+                    cov.hit("sharing", "waits for another's exchange" if why.endswith("exchange")
+                            else "waits for another's cell to be finished")
+                elif c_any:
+                    a["waits"].add("another processor's turn")
+                else:
+                    a["waits"].add("the collector")
+                continue
+            if stalled:
+                if levels[0] == C_IDLE:
+                    self.fill = a            # L1 does not have its line
+                continue
+            # accepted this cycle
+            self.acc[i] = None
+            for why in a["waits"]:
+                cov.hit("access at the heap port", "%s waits for %s" % (kind, why))
+            if not a["waits"]:
+                cov.hit("access at the heap port", "%s served at once" % kind)
+            write = kind in cover.WRITES
+            if write and self.gc_busy and self.read(b.gc.amode, "amode") and \
+                    self.read(b.gc.dest, "dest") == D_MEM and \
+                    self.read(b.gc.dest_addr, "dest_addr") == self.read(dut.m_addr, "m_addr"):
+                cov.hit("instruction and collector",
+                        "%s to the word a collector step is working on" % kind)
+            if not levels:
+                continue
+            if a["depth"]:
+                cov.hit("access served from", "%s from %s" % (
+                    kind, cover.SERVED_FROM[a["depth"] + 1]))
+            else:
+                self.pf_check = (kind, self.read(dut.pf_used, "pf_used"))
+            p = b.predictor
+            if not self.read(p.match, "match"):
+                seen = "starts a stream"
+            elif not self.read(p.moved, "moved"):
+                seen = "same address again"
+            elif self.read(p.same, "same"):
+                seen = "repeats its step"
+            else:
+                seen = "changes its step"
+            cov.hit("access and predictor", "%s %s" % (kind, seen))
+            if self.read(p.fire, "fire"):
+                cov.hit("access and predictor", "%s fires a prefetch" % kind)
 
     def cover_shared(self):
         """Shared writes of this cycle, before they take effect."""
@@ -572,6 +732,12 @@ class Run:
                     found.append((i, kind, h))
                 elif (out_valid >> i) & 1:
                     self.fail("cpu%d: console output with no instruction completing" % i)
+            # What the collector is doing in this cycle, which is the one
+            # the instructions found above complete in.
+            gstate = self.read(b.gc.state, "gc.state")
+            self.gc_busy = gstate != G_IDLE
+            if self.gc_busy:
+                self.gc_full = self.read(b.gc.full, "gc.full")
             for i, kind, h in found:
                 self.event(i, kind, h, out_valid)
             if m.pending:
@@ -579,7 +745,7 @@ class Run:
                 self.dirty |= everyone
             if found:
                 m.end_cycle()
-            self.sample(states, stalls)
+            self.sample(states, stalls, gstate)
 
             # how it ends
             stopped = [c for c in m.cores if c.stopped]

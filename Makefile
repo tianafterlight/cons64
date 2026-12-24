@@ -1,4 +1,4 @@
-.PHONY: test quick fuzz fuzz-os cocotb cocotb-quick coverage lint clean
+.PHONY: test quick fuzz fuzz-os cocotb cocotb-quick coverage baseline lint clean
 
 # The cocotb testbench needs cocotb; a virtual environment in .venv is used
 # if there is one (python3 -m venv .venv && .venv/bin/pip install -r verif/requirements.txt).
@@ -16,7 +16,8 @@ fuzz-os:
 	python3 tools/fuzz_os.py 100 1
 
 # Random programs at the instruction level, against a reference model, until
-# the coverage plan is closed. See verif/README.md.
+# the coverage plan is closed, and no bin that verif/baseline.json has is
+# missing. See verif/README.md.
 cocotb:
 	$(COCOTB_PYTHON) verif/run.py
 
@@ -25,9 +26,14 @@ cocotb-quick:
 	$(COCOTB_PYTHON) verif/run.py --seeds 5
 
 # The same with Verilator, which also measures line, branch, condition and
-# toggle coverage of the hardware.
+# toggle coverage of the hardware, and compares that with the baseline too.
 coverage:
 	$(COCOTB_PYTHON) verif/run.py --sim verilator --code-coverage
+
+# Record what `make coverage` reaches as the new baseline. Only after a
+# change that is meant to alter coverage; the difference shows in git.
+baseline:
+	$(COCOTB_PYTHON) verif/run.py --sim verilator --code-coverage --update-baseline
 
 # A shorter test run: one cache configuration instead of four.
 quick:

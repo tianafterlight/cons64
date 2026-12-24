@@ -9,11 +9,18 @@ a program can observe.
     verif/mutants.py                 all of them
     verif/mutants.py blt-unsigned    some of them
     verif/mutants.py --list
+    verif/mutants.py --coverage      the ones only coverage can notice
 
 The last entry is expected to go unnoticed, and says why: in the random
 programs two processors do not exchange with the same cell at the same
 time, so the lock that only matters then is left to the hand-written
 tests in tests/.
+
+Some changes alter nothing a program can observe: the answers stay right
+and something the hardware is meant to do stops happening. No comparison
+with a model can see those. --coverage runs the whole regression on each of
+them and expects it to fail the other way, with coverage bins that the
+baseline has and the copy never reaches.
 """
 import argparse
 import os
@@ -27,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 CORE, GC, TOP, CACHE = "cons64_core.v", "cons64_gc.v", "cons64_top.v", "cons64_cache.v"
+STRIDE = "cons64_stride.v"
 
 # name, file, text to find (once), replacement, what it breaks
 MUTANTS = [
@@ -132,6 +140,62 @@ EXPECTED_UNNOTICED = {
     "xchg-without-lock": "needs two processors exchanging with one cell; the tests of XCHG in tests/",
 }
 
+# Every program still gets the right answer on these. Same fields as above.
+COVERAGE_ONLY = [
+    ("predictor-never-fires", STRIDE,
+     "wire fire = obs && match && moved && same && (nconf >= 2'd2) &&",
+     "wire fire = 1'b0 && obs && match && moved && same && (nconf >= 2'd2) &&",
+     "the stride predictor never asks for a line ahead of the program"),
+    MUTANTS[-1],
+]
+
+
+def change(rtl, fname, old, new):
+    """A fresh copy of the hardware in `rtl` with one text replaced. Returns
+    how many times the text was found; the copy is changed only if once."""
+    shutil.rmtree(rtl, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "rtl"), rtl)
+    path = os.path.join(rtl, fname)
+    with open(path) as f:
+        text = f.read()
+    if text.count(old) == 1:
+        with open(path, "w") as f:
+            f.write(text.replace(old, new))
+    return text.count(old)
+
+
+def coverage_only(base, jobs):
+    """The whole regression on each entry of COVERAGE_ONLY. Returns how many
+    did not go as expected."""
+    unexpected = 0
+    for name, fname, old, new, what in COVERAGE_ONLY:
+        rtl, build = os.path.join(base, "rtl"), os.path.join(base, "build")
+        found = change(rtl, fname, old, new)
+        if found != 1:
+            print("%-28s the text to change is in %s %d times; skipped" % (name, fname, found))
+            unexpected += 1
+            continue
+        started = time.time()
+        out = subprocess.run(
+            [sys.executable, os.path.join(HERE, "run.py"), "--rtl", rtl, "--build-dir", build,
+             "--jobs", str(jobs), "--failures", os.path.join(build, "failures"),
+             "--report", os.path.join(build, "coverage.txt")],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+        took = time.time() - started
+        lost = [line.split("lost:", 1)[1].split("  (")[0].strip()
+                for line in out.splitlines() if line.strip().startswith("lost:")]
+        groups = {}
+        for text in lost:
+            groups[text.split(" / ")[0]] = groups.get(text.split(" / ")[0], 0) + 1
+        if "build failed" in out or "FAILURES" in out or not lost:
+            unexpected += 1
+            print("%-28s NOT AS EXPECTED %3.0f s  %s" % (name, took, out.strip().splitlines()[-1]))
+        else:
+            print("%-28s no mismatch, %d bins lost  %3.0f s  %s" % (
+                name, len(lost), took,
+                ", ".join("%d in '%s'" % (n, g) for g, n in sorted(groups.items()))))
+    return unexpected
+
 
 def run_once(python, rtl, build, seeds, jobs):
     result = subprocess.run(
@@ -154,6 +218,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--coverage", action="store_true",
+                    help="the changes only coverage can notice: the whole regression on each")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     ap.add_argument("--stages", type=int, nargs="+", default=[1, 5, 20],
                     help="seeds to try in turn, stopping at the first mismatch")
@@ -161,7 +227,16 @@ def main():
     if args.list:
         for name, _, _, _, what in MUTANTS:
             print("%-28s %s" % (name, what))
+        for name, _, _, _, what in COVERAGE_ONLY[:-1]:
+            print("%-28s %s  (--coverage)" % (name, what))
         return 0
+    if args.coverage:
+        base = tempfile.mkdtemp(prefix="cons64_mutants_")
+        unexpected = coverage_only(base, args.jobs)
+        shutil.rmtree(base, ignore_errors=True)
+        print("\n%d of %d lowered coverage without a mismatch" % (
+            len(COVERAGE_ONLY) - unexpected, len(COVERAGE_ONLY)))
+        return 1 if unexpected else 0
     chosen = [m for m in MUTANTS if not args.names or m[0] in args.names]
     unknown = set(args.names) - {m[0] for m in MUTANTS}
     if unknown:
