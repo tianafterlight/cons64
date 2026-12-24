@@ -75,6 +75,7 @@ module cons64_core #(
     input  wire           gc_slow,    // allocating now would outrun the collector
     input  wire           gc_space,   // which half of the heap is the new one
     output wire           gc_waiting, // this cycle is spent waiting for the collector
+    output wire           gc_wish,    // will ask for a collection as soon as there is none
     // read barrier
     output reg            bar_req,
     output wire [63:0]    bar_word,
@@ -651,6 +652,7 @@ module cons64_core #(
     assign bar_word   = (state == S_LOAD) ? mem_rdata : bar_hold;
     assign gc_waiting = (state == S_GCWAIT) || (state == S_GCIDLE) || (state == S_BAR) ||
                         pacing;
+    assign gc_wish    = (state == S_GCIDLE);
     assign parked     = ((state == S_EXEC) && hold) || (state == S_PARK) ||
                         (state == S_HALT) || (state == S_TRAP);
     assign mem_lock   = (op == `OP_XCHG) &&

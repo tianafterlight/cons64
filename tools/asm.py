@@ -151,9 +151,14 @@ def assemble(text):
                         raise AsmError("unknown special register '%s'" % arg)
                     word |= SPECIALS[arg.lower()] << (18 if field == "spec_a" else 22)
                 elif field == "tag":
-                    if arg.lower() not in TAGS:
+                    # A tag by name, or any 4-bit number: a branch on a tag
+                    # no word has is still an instruction.
+                    if arg.lower() in TAGS:
+                        word |= TAGS[arg.lower()] << 18
+                    elif arg.isdigit() and int(arg) < 16:
+                        word |= int(arg) << 18
+                    else:
                         raise AsmError("unknown tag '%s'" % arg)
-                    word |= TAGS[arg.lower()] << 18
                 elif field == "imm18":
                     word |= signed_field(parse_int(arg, labels), 18)
                 elif field == "imm14":

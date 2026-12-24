@@ -109,6 +109,50 @@ what happens next.
 | 8 | not a fault: the normal world executed `svc` |
 | 9 | not a fault: the timer ran out |
 
+### Details the tables leave out
+
+The reference model in `verif/model.py` had to be told a few things that
+the tables above do not say. They are written down here so that the model
+is checked against a document and not only against the hardware.
+
+- **The order in which reasons to stop are considered.** Before an
+  instruction is looked at: a pending interrupt, in the normal world; then
+  whether the instruction's address belongs to the world executing it
+  (cause 5); then whether it is a secure-world instruction in the normal
+  world (cause 6). Only then the instruction itself: an operation code
+  that is not an instruction, or a special register that does not exist,
+  is cause 3; operands are cause 1, 4 or 5. A secure pointer the normal
+  world tries to open is cause 5, never cause 1. So a privileged
+  instruction with a bad operand in the normal world reports cause 6, and
+  any instruction below `seclimit` reports cause 5 there, whatever it is.
+- **Nothing completes on a fault.** No register changes, `epc` is the
+  address of the instruction, and the timer does not count it.
+- **`svc` in the secure world** is an illegal instruction (cause 3), which
+  in that world stops the machine.
+- **The timer counts instructions that complete in the normal world.** An
+  instruction that faults, `svc`, and everything in the secure world do
+  not count. Written with n, it interrupts before the instruction after
+  the nth; written with 0 it is off. Writing it also drops an interrupt
+  that was pending.
+- **`eret`** jumps to `epc` and enters the normal world. It does not check
+  that `epc` is normal-world code; the next instruction faults if it is not.
+- **Widths.** `timer` keeps 32 bits, `epc` 14, `seclimit` 15, `reserve` as
+  many as a heap address (`AW`), `cause` 4. A number written to one of
+  them loses its upper bits. `li` and `addi` sign-extend their immediate;
+  `lsym` does not.
+- **Out of memory, exactly.** With one processor, an allocation faults if,
+  after a full collection, twice the number of cells the registers of
+  both worlds and `kstate` can reach, plus `reserve` when the normal world
+  is asking, is not less than half the heap in words. With several
+  processors allocating at once the answer can differ by the two cells
+  each of the others may be creating.
+- **`ulive`** changes only when a full collection ends, and then holds the
+  number of cells reachable from the normal-world registers of the
+  processor that asked for it.
+- **Shared special registers** (`kstate`, `seclimit`, `reserve`) change for every processor at the clock edge at which the writing
+  instruction completes. Of two processors writing the same one in the
+  same cycle, the lower-numbered one's value stays.
+
 ## Why pointers cannot be forged
 
 Only `cons` produces a CONS-tagged word, only `scons` a SCONS-tagged one, and
@@ -638,9 +682,23 @@ The processor that needs the collection asks and waits. The others are told
 to hold: each finishes the instruction it is on and stops before the next.
 When all have stopped, the collector starts. They stay stopped until the
 collector lets the program go on, which is at the end of a full collection
-and, for a background one, as soon as the roots are redirected. If two ask
-at once, the lower-numbered one is served, and the other asks again
-afterwards if it still needs to.
+and, for a background one, as soon as the roots are redirected.
+
+If several ask in the same cycle they are served in turn: the one chosen is
+the next in number after the processor whose collection ran last, and the
+others ask again afterwards if they still need to. When the
+lowest-numbered always won, a processor that allocates in a loop could
+keep another's `gc` instruction waiting for as long as the loop ran. The
+random testbench found exactly that; see
+[Random instructions against a model](#random-instructions-against-a-model).
+
+A second rule is a precaution. A processor that found the collector busy
+and waited for it takes one cycle, once it is free, to come back and ask.
+No request is accepted in that cycle, so that a processor which asks the
+moment the collector is free cannot be ahead of it every time. No test
+here has needed this rule: the program that exposed the first problem
+runs the same with and without it, and two attempts to write a program
+that depends on it did not produce one.
 
 The roots are the asking processor's normal-world registers first, then
 every other register of every processor, then `kstate`. `ulive` therefore
@@ -699,6 +757,14 @@ result is what the processor that stopped it has in `r1`.
   several, two programs that share data can see each other's changes in
   any order, and a system's output can come out in a different order from
   one cache configuration to the next.
+- **A wait for memory has no fixed limit.** Requests for a collection are
+  served in turn, but a turn is a whole collection, and a processor that
+  needs a cell can wait through several of them. The longest wait seen in
+  random testing was 20,341 cycles, for one `cons` on three processors
+  behind the slowest caches with a collection started at every allocation
+  (`GC_EAGER`, a setting meant for testing), while a second processor kept
+  allocating. Why that one took so long has not been analysed. In the other configurations with several processors the
+  longest was 2,139 cycles.
 - **`kick` cannot pick a processor.** It interrupts all the others.
 - **A lock built from `xchg` is not fair.** Whoever tries at the right
   moment gets it.
@@ -951,11 +1017,134 @@ unnoticed because in every whole-system test the kernel happened to weigh
 programs on the first processor, or to end the program that asked
 (`mp_ulive`).
 
+### Random instructions against a model
+
+Everything above runs programs someone wrote, or programs the compiler
+produced. `verif/` is a second testbench of the other kind, written with
+[cocotb](https://www.cocotb.org): it generates random programs out of
+single instructions, most of which no compiler would emit, and checks the
+hardware after every one of them against a model that shares no code with
+it.
+
+**The model** (`verif/model.py`) has no pipeline, no memory port, no caches
+and no collector. Its heap is a set of Python objects, so a pointer is an
+identity and not an address, and "is the heap full" is a count of what the
+registers can reach.
+
+**The generator** (`verif/gen.py`) builds a whole system each time: a
+kernel entry that survives faults, timer interrupts and system calls, a
+normal-world program, and the same again for every processor. It knows the
+tag of what each register holds, so it can make an instruction legal or
+make it fault on purpose. Depending on the program, up to three
+normal-world instructions in ten are mistakes: a wrong tag, a privileged
+instruction, a jump into the other world's code, a secure pointer opened
+from outside.
+
+**The comparison** (`verif/test_cons64.py`) happens every time a processor
+completes an instruction, enters the kernel, or stops: the program counter,
+the world, all 32 registers, the special registers, the cause, and the
+console output must be what the model says. Pointers are compared by what
+they point to: two registers hold the same address in the hardware exactly
+when they hold the same cell in the model. From time to time, with the
+collector idle, the heap itself is compared: in the configurations without
+caches it is walked from the registers and every cell must hold what the
+model's does and be marked secure or not as the model's is. Behind the
+caches the newest content of a cell can be in any of three levels, so
+there only the secure marks of the cells the registers point to are
+compared, and a wrong word in the heap is caught when a program loads it.
+
+**Coverage.** `verif/cover.py` lists 911 things that have to be seen
+before a run counts: every instruction in each world, every fault from
+every instruction that can raise it, every combination of operand tags for
+arithmetic and for the cell instructions, branches taken and not taken,
+every special register read and written, every pair of consecutive event
+kinds that can occur, every state of the processor, the collector and each cache level,
+each kind of collection, the read barrier, and what several processors can
+do to each other. A bin nothing reached is a hole, and a hole fails the
+run. One bin is waived, with the reason in `verif/waivers.py`: the
+first-level cache never claims an entry without reading it, because it is
+only ever written one word at a time.
+
+`make cocotb` runs 1,850 programs on 16 configurations of the hardware:
+with and without caches, three cache geometries, the collector in each of
+its three modes, each check on secure memory alone, a heap of 16 cells, and
+two, three and four processors. The last run: 2,548,189 events compared
+over 8,336,686 clock cycles, 5,757 comparisons of the whole heap and 2,983
+of the secure marks alone, no mismatch, 910 of 911 bins hit, the one
+waived, none missing.
+
+`make coverage` runs the same under Verilator, which also measures how
+much of the hardware's source the programs exercised. The two simulators
+agree to the event and to the clock cycle. A point counts as reached if
+any instance of a module reached it in any configuration:
+
+| File | Lines | Branches | Conditions | Bits toggled |
+|---|---|---|---|---|
+| `cons64_core.v` | 95 of 96 | 105 of 106 | 118 of 118 | 91.8% |
+| `cons64_gc.v` | 39 of 41 | 64 of 68 | 111 of 114 | 77.4% |
+| `cons64_top.v` | 19 of 20 | 47 of 48 | 350 of 365 | 87.0% |
+| `cons64_memsys.v` | 8 of 8 | 10 of 10 | 34 of 35 | 87.1% |
+| `cons64_cache.v` | 13 of 18 | 42 of 46 | 80 of 122 | 90.8% |
+| `cons64_stride.v` | 3 of 3 | 30 of 30 | 30 of 30 | 96.1% |
+| all | 177 of 186 (95.2%) | 298 of 308 (96.8%) | 723 of 784 (92.2%) | 88.2% |
+
+Verilator counts a block of statements as one line, so these are counts of
+blocks. The nine never reached: the `default` arm of each of the four
+state machines, which no state leads to; four in two functions of the
+cache that exist only for the other testbench (`tb/tb.v` uses them to look
+for a line in the caches, and this bench compares heap contents only
+where there are no caches); and the collector's answer to a read barrier
+that turns out to have nothing to do. Most of the conditions never seen
+are in those two functions. The rest: a cache written a whole line at a
+time without reading it first, which is the waived bin; the collector
+built with `LINEARIZE=0`, which no configuration here does; and the
+memory's check on secure cells firing for a processor other than the
+first, because the configuration that relies on that check alone has one
+processor.
+
+**What it found.** One fault in the hardware. A processor's `gc`
+instruction made no progress for 52,924 cycles, on three processors with
+a collection started at every allocation. When several processors asked
+for a collection in the same cycle the lowest-numbered always won, so a
+processor allocating in a loop could keep another waiting for as long as
+it liked. Requests are now served in turn ([Starting a
+collection](#starting-a-collection)): the same program's longest wait is
+3,048 cycles, and `tests/mp_gc_turn.s` fails on the hardware as it was,
+with 41 collections where 2 are enough. The other 103 tests pass as
+before, and the suite's table of cycle counts is the same in every row but
+one: `mp_gc` behind the caches now takes 88,906 cycles instead of 88,910.
+
+The points the model needed and this document did not state are now
+listed under [Details the tables leave out](#details-the-tables-leave-out).
+
+**Does it notice a broken design?** `verif/mutants.py` makes 43
+copies of the hardware, each with one thing broken (an instruction that
+skips a tag check, a comparison that is unsigned, a check on secure memory
+removed, a collector that loses the secure mark, a cache that forgets a
+write, and so on) and runs the bench on each: 37 programs, then 185, then
+740, stopping at the first mismatch. It reported 42 of them, none needing
+more than the 185, and did not report the unchanged hardware. Among the
+42 is the fault above put back. The one it missed is an `xchg` that lets another
+processor in between its read and its write: that needs two processors
+exchanging with the same cell at the same time, which did not happen in
+740 random programs. The hand-written tests catch it ([Several
+processors](#several-processors-1)).
+
+What the model cannot decide is listed in its header: with several
+processors, whether an interrupt from another processor lands before or
+after the instruction under way, and whether the heap is full when two
+allocate in the same few cycles. There the model knows which answers are
+possible and accepts the hardware's if it is one of them.
+
 ### Not covered
 
-Random testing at the instruction level (the fuzzers only produce what the
-compiler emits), random hostile programs, and formal proof. Nothing here
-tests for information leaking through timing. The background collector's
+Formal proof: everything here is sampling. In the random programs each
+processor builds its own lists, and the only thing that passes from one
+to another is what the kernels leave in `kstate`. Two processors
+exchanging with one cell at the same time does not happen there, and the
+random bench did not notice an `xchg` without its lock; that rests on the
+hand-written tests. Nothing here tests for information leaking through
+timing. Toggle coverage is reported and not closed. The background collector's
 correctness rests on the two checks above and on comparing runs; the
 argument that the pacing rule always finishes a collection in time is
 written in `rtl/cons64_gc.v` and is not checked mechanically.
