@@ -616,6 +616,11 @@ There is no master. Any processor can be in either world, and all of them
 enter the secure world at the same address. Everything that keeps them out
 of each other's way is in `rtl/cons64_top.v`.
 
+![What each processor owns, what keeps the processors apart, and what they share](multiprocessor.svg)
+
+The diagram shows three processors for any number from 1 to 8. The middle
+band is the logic in `rtl/cons64_top.v`, which the sections below describe.
+
 ### Starting
 
 Processor 0 starts at reset. The others do nothing until some processor

@@ -308,6 +308,8 @@ ratios between real cache levels.
 
 ### More processors
 
+![cons64 with several processors: what each owns, what keeps them apart, what they share](docs/multiprocessor.svg)
+
 `tools/bench_smp.py` runs four copies of one program as processes under the
 kernel, on hardware with one, two and four processors, and counts the
 cycles until the last one ends. "Registers" is a loop that adds numbers and
@@ -375,6 +377,7 @@ them.
 | `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds, several processors |
 | `docs/architecture.svg` | Full hardware, memory hierarchy, dual-world and toolchain architecture diagram |
+| `docs/multiprocessor.svg` | Several processors: what each one owns, the logic between them, and what they share |
 | `docs/OS.md` | The kernel: system calls, sealed boxes, scheduling, limits |
 | `docs/LISP.md` | The Lisp dialect and how it is compiled |
 
