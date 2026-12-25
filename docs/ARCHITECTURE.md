@@ -1232,24 +1232,52 @@ after the instruction under way, and whether the heap is full when two
 allocate in the same few cycles. There the model knows which answers are
 possible and accepts the hardware's if it is one of them.
 
-### Not covered
+### Compositional formal proof
 
-Formal proof: everything here is sampling. In the random programs each
-processor builds its own lists, and the only thing that passes from one
-to another is what the kernels leave in `kstate`. Two processors
-exchanging with one cell at the same time does not happen there, and the
-random bench's comparison did not notice an `xchg` without its lock. Its
-coverage shows the lock no longer holding anyone up, which is not the same
-as showing an exchange is atomic; that rests on the hand-written tests. Nothing here tests for information leaking through
-timing. Toggle coverage is reported and not closed. The background collector's
-correctness rests on the two checks above and on comparing runs; the
-argument that the pacing rule always finishes a collection in time is
-written in `rtl/cons64_gc.v` and is not checked mechanically.
+`formal/` adds a machine-checked layer using the AssertALL flow
+([arXiv:2612.32439v1](https://arxiv.org/abs/2612.32439v1)); see
+[formal/README.md](../formal/README.md). Each of the six modules in `rtl/`
+has a pure functional specification and a clocked design-faithful model in
+Lean 4, with a Lean proof (zero `sorry`s, standard axioms only) that the
+model refines its specification:
 
-With several processors the order of events depends on timing, and the
-simulator is deterministic: each configuration is one interleaving out of
-very many. The tests vary it through the cache configuration, the
-collector, the number of processors and, in `fuzz_os.py`, a random time
-slice, but they sample the interleavings and do not enumerate them. The
-kernel's lock and the rules in `rtl/cons64_top.v` are argued in comments
-and checked by these samples, not proved.
+- **Collector invariants (`Gc.lean`).** Bottom copies and top concurrent
+  allocations never collide (`scan_off <= free_off <= ufloor <= atop_off <= HALFA`
+  while `amode` is set, and `scan_off <= free_off <= atop_off <= HALFA`
+  after `G_DONE` while `atop_off` retains concurrent cells until the next
+  flip), `slow` maintains the Baker work-to-room bound after every permitted
+  allocation, `dirty` suppresses collector write-backs to mutated cells, and
+  every copy or scan step decreases the remaining work measure.
+- **Core and memory invariants (`Core.lean`, `Cache.lean`, `Memsys.lean`, `Stride.lean`).**
+  Both worlds' `r0` stay `NIL`, ALU and immediate instructions never forge
+  pointer tags, fault and interrupt checks follow the documented priority
+  order, the read barrier diverts every old-space pointer to `S_BAR`, cache
+  sets never hold duplicate valid tags, and L1's one-hot write mask is proved
+  never to be all-ones for `LINE_WORDS >= 2` (discharging the single waived
+  coverage bin in `verif/waivers.py`).
+- **Multiprocessor top-level rules (`Top.lean`).** Proves single-port mutual
+  exclusion and collector priority, two-write cell creation atomicity,
+  inductive `XCHG` lock exclusivity across cores, the GC stop-the-world park
+  handshake, `sec_map` normal-world blocking, and global stop on `halt` or a
+  secure-world fault. It also proves that `!wish_any` in `start_now` is
+  already implied by `all_parked`, while `!wish_any` in `C_IDLE` is the
+  active guard against `cinit` capture.
+
+SystemVerilog assertions and port-only assumptions are generated mechanically
+from the compiled Lean binary and checked on `rtl/*.v` with SymbiYosys and
+Bitwuzla (`cons64_stride` unbounded by k-induction; the other five modules
+clean under BMC at depths 12 to 36 on reduced heap and cache sizes). Five
+safeguards check the link between Lean and Verilog, including port-only
+empty-box compilation and 6,000-vector translation validation against Lean's
+evaluator. Running `make formal-mutants` catches all 44 broken designs in
+`verif/mutants.py`, including `xchg-without-lock` and `predictor-never-fires`.
+
+### Still not covered
+
+In the random programs each processor still builds its own lists, and
+nothing tests for information leaking through timing. Toggle coverage is
+reported and not closed. On five of the six modules the SymbiYosys checks on
+the Verilog are bounded (depths 12 to 36 at `AW=5, NCPU=1..2`) rather than
+unbounded proofs at full 12-bit heap width, and the Lisp kernel's software
+spinlock in `os/kernel.lisp` is tested by `fuzz_os.py` rather than proved in
+Lean.

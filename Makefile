@@ -1,4 +1,4 @@
-.PHONY: test quick fuzz fuzz-os cocotb cocotb-quick coverage baseline lint clean \
+.PHONY: test quick fuzz fuzz-os cocotb cocotb-quick coverage baseline formal formal-mutants lint clean \
         layout layout-check layout-pictures
 
 # The cocotb testbench needs cocotb; a virtual environment in .venv is used
@@ -35,6 +35,14 @@ coverage:
 # change that is meant to alter coverage; the difference shows in git.
 baseline:
 	$(COCOTB_PYTHON) verif/run.py --sim verilator --code-coverage --update-baseline
+
+# Compositional formal verification (AssertALL): Lean 4 proofs + mechanical
+# SVA generation + SymbiYosys model checking + link safeguards. See formal/README.md.
+formal:
+	python3 formal/run_formal.py
+
+formal-mutants:
+	python3 formal/run_formal.py --skip-tv --module cons64_stride --mutants
 
 # A shorter test run: one cache configuration instead of four.
 quick:
@@ -79,4 +87,4 @@ layout-pictures:
 	$(LAYOUT_RUN) klayout -zz -r render.py -rd run=runs/full -rd pdk=/pdk/sky130A -rd out=.
 
 clean:
-	rm -rf build sim_build verif/failures verif/coverage.txt
+	rm -rf build sim_build verif/failures verif/coverage.txt formal/build

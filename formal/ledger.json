@@ -1,0 +1,1048 @@
+{
+  "framework": "AssertALL (arXiv:2612.32439v1)",
+  "prover": "Lean 4.37.1",
+  "model_checker": "SymbiYosys + Yosys 0.72 + Bitwuzla 0.11.1",
+  "counts": {
+    "proven": 9,
+    "by_construction": 1,
+    "bounded": 60,
+    "assumptions": 7,
+    "covers": 17,
+    "failed_or_missing": 0
+  },
+  "safeguards": {
+    "empty_box_guard": {
+      "status": "PASS",
+      "modules_verified": [
+        "cons64_stride",
+        "cons64_cache",
+        "cons64_memsys",
+        "cons64_gc",
+        "cons64_core",
+        "cons64_top"
+      ]
+    },
+    "port_inventory": {
+      "status": "PASS",
+      "modules": {
+        "cons64_stride": {
+          "inputs": 8,
+          "outputs": 2,
+          "status": "PASS"
+        },
+        "cons64_cache": {
+          "inputs": 11,
+          "outputs": 11,
+          "status": "PASS"
+        },
+        "cons64_memsys": {
+          "inputs": 8,
+          "outputs": 10,
+          "status": "PASS"
+        },
+        "cons64_gc": {
+          "inputs": 16,
+          "outputs": 26,
+          "status": "PASS"
+        },
+        "cons64_core": {
+          "inputs": 25,
+          "outputs": 29,
+          "status": "PASS"
+        },
+        "cons64_top": {
+          "inputs": 2,
+          "outputs": 19,
+          "status": "PASS"
+        }
+      }
+    },
+    "over_constraint_check": {
+      "status": "PASS",
+      "covers_reached": 17
+    },
+    "translation_validation": {
+      "status": "PASS",
+      "vectors_compared": 6000,
+      "mismatches": 0
+    }
+  },
+  "rtl_sha256": {
+    "rtl/cons64_cache.v": "1875d4fc5550917b2310aba0c127dd07cbcd36a2f18c4d9fab62e616940f64fb",
+    "rtl/cons64_core.v": "3dc78ed37a373c67a9f2314900f69f9292fe6abf524134a1e8d8949a6243212b",
+    "rtl/cons64_defs.vh": "a67f4b70eeeed520e77b7b17c7dca376889cdadde47282592c0089a369f9c913",
+    "rtl/cons64_gc.v": "e7b0636d4a7135419f33adfa801bd497d33f880c4ea7f6a8f251c7e3250b2c3a",
+    "rtl/cons64_memsys.v": "32d903b04aa04be61a82a6eca0896f8fc944c4155a2a020d1a18b8f35b15234b",
+    "rtl/cons64_stride.v": "ad3bd8f5e359f0c361817119defe4967a388e08de8bfaa0fbbe25de7e39a6bb8",
+    "rtl/cons64_top.v": "ce6b8c0a4ab014d0d2746363033424d1dd918689d9f6c19ec25a43ec274e40c6"
+  },
+  "generated_sha256": {
+    "formal/generated/cons64_cache_assumptions.sv": "9ce9b2ebe12b5933aca58da3a1f6d8d90673d5001f210adaf6f644d158039266",
+    "formal/generated/cons64_cache_bind.sv": "24a423bca9766c4d702ab918af0e59a569f7512921977edf6c52dc88c390abf5",
+    "formal/generated/cons64_cache_bound_dut.sv": "53676fbc33246b03d35bdf86bfa874d623967522e8577e2e3865db9a22fe40fa",
+    "formal/generated/cons64_cache_sva_body.svh": "b3103c0fa3b62e32f1779441f10f5779b42be2374e577dc097963c9169421f27",
+    "formal/generated/cons64_core_assumptions.sv": "0c749cce7d6eb5c58f267f90bcc6e4712afa9d73f17566c23df6f7849406e00f",
+    "formal/generated/cons64_core_bind.sv": "aad68efdda3a2e19853e6526799c2cd89f54f6c980445bea865145c37dbbc0f9",
+    "formal/generated/cons64_core_bound_dut.sv": "f0f6d2484167daf6124dce501848855116738e7a2e4f753583a3cc05945c736e",
+    "formal/generated/cons64_core_sva_body.svh": "a9ee4af5a5308c77189b5d3cebbdc265935dfbd1c0fbc402536f1287f29443e3",
+    "formal/generated/cons64_gc_assumptions.sv": "0441d68e7ed82514b6706392355f17181dbd55ee8b5dfa6b94fc62a93108e4c3",
+    "formal/generated/cons64_gc_bind.sv": "ebdd9d2dd36dfa4937d7912503731746f186653b336938715a3fb8998e11a85d",
+    "formal/generated/cons64_gc_bound_dut.sv": "11cabc8e5cf617034947c590de8d37079ad17e95c74bc068bd64339d502e61b1",
+    "formal/generated/cons64_gc_sva_body.svh": "4c485739959b6b9495880109477f3f40157b7495d94db305bbfe769744a55da4",
+    "formal/generated/cons64_memsys_assumptions.sv": "02d2d8a938d2a88c728502b44721d8a4d61bb4ed7199f807ca781b5df2e7adb9",
+    "formal/generated/cons64_memsys_bind.sv": "3b4028100122bb9213d2f5480692bf71743834ea6bbaf17df66c48e29bcf931e",
+    "formal/generated/cons64_memsys_bound_dut.sv": "00aa9145aa606b3c1b37629f6ad3dbd11dfa2a0b5c4bcc885dfa7f1df6032495",
+    "formal/generated/cons64_memsys_sva_body.svh": "edf0ea4c90125b405e38a26f212578c8dc0ddb352b5c6213008332013524c196",
+    "formal/generated/cons64_stride_assumptions.sv": "292145ca3c11a8676ea9950250d16bc8e722eabc6d8055e9141dd44aac447790",
+    "formal/generated/cons64_stride_bind.sv": "5701356cc808bd9774bd0ea9e8459a617e65e0f99c832b476e907461405da0d6",
+    "formal/generated/cons64_stride_bound_dut.sv": "223ded974e48692cdfc581ec8bd3356fb41208785ab255da1c3e0dd8bce23659",
+    "formal/generated/cons64_stride_sva_body.svh": "90ccdcf8d9fde3078d1afc97834f74dc5acd73198631b3ff84f4e1652ee2e639",
+    "formal/generated/cons64_top_assumptions.sv": "01dcccf1159c473fbcf06af58d51a53024a0c82b8c48c3d394e08808a527fcf9",
+    "formal/generated/cons64_top_bind.sv": "315e156199873211afa6ba003b96a1bb46a54689829ea9ccc8af43971ec5f7fd",
+    "formal/generated/cons64_top_bound_dut.sv": "6cf7c391b5c02295cfa42d55f39d9e835bfe277e7dbbb6b2656ec74e2287f7d2",
+    "formal/generated/cons64_top_sva_body.svh": "9a211d22f50cc8dd0547bc6707bae55361be111ecd63ac479d914ba59c29f625",
+    "formal/generated/manifest.json": "09c4db795aec3a4b67b84739d6045ae0ec650707e712627e764b8f3b191b918a"
+  },
+  "obligations": [
+    {
+      "module": "cons64_stride",
+      "id": "stride_rst_pf_valid",
+      "kind": "reset",
+      "target": "pf_valid",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_rst_pf_addr",
+      "kind": "reset",
+      "target": "pf_addr",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_rst_entries",
+      "kind": "reset",
+      "target": "e_valid",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_upd_pf_valid",
+      "kind": "update",
+      "target": "pf_valid",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_upd_pf_addr",
+      "kind": "update",
+      "target": "pf_addr",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_out_semispace_safe",
+      "kind": "action",
+      "target": "pf_addr",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_upd_entry0",
+      "kind": "update",
+      "target": "e_valid[0]",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_upd_write_stream",
+      "kind": "update",
+      "target": "e_valid[4]",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_upd_gc_stream",
+      "kind": "update",
+      "target": "e_valid[5]",
+      "status": "proven_unbounded",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_cov_fire_pc",
+      "kind": "cover",
+      "target": "pf_valid",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_cov_fire_write",
+      "kind": "cover",
+      "target": "pf_valid",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_stride",
+      "id": "stride_cov_fire_gc",
+      "kind": "cover",
+      "target": "pf_valid",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": null,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_assm_d_ack_legal",
+      "kind": "assume",
+      "target": "d_ack",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_assm_u_stable",
+      "kind": "assume",
+      "target": "u_req",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_rst_state",
+      "kind": "reset",
+      "target": "state",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_out_u_ack",
+      "kind": "output",
+      "target": "u_ack",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_out_u_rline",
+      "kind": "output",
+      "target": "u_rline",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_out_p_ack",
+      "kind": "output",
+      "target": "p_ack",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_out_downstream",
+      "kind": "output",
+      "target": "d_req",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_inv_tag_unique_set0",
+      "kind": "action",
+      "target": "tag",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_inv_tag_unique_set1",
+      "kind": "action",
+      "target": "tag",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_inv_refill_victim_invalid",
+      "kind": "action",
+      "target": "valid",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_upd_write_marks_dirty",
+      "kind": "update",
+      "target": "dirty",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_upd_evict_transitions",
+      "kind": "update",
+      "target": "state",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_upd_fill_installs",
+      "kind": "update",
+      "target": "data",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_upd_counters",
+      "kind": "update",
+      "target": "st_acc",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_live_alloc_returns_idle",
+      "kind": "liveness",
+      "target": "state",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_cov_evict_dirty",
+      "kind": "cover",
+      "target": "state",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_cov_pf_used",
+      "kind": "cover",
+      "target": "st_pf_used",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_cache",
+      "id": "cache_cov_whole_line_alloc",
+      "kind": "cover",
+      "target": "state",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_assm_req_stable",
+      "kind": "assume",
+      "target": "re",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_rst_ram_ctrl",
+      "kind": "reset",
+      "target": "m_busy",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_out_stall",
+      "kind": "output",
+      "target": "stall",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_upd_rdata",
+      "kind": "update",
+      "target": "rdata",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_upd_ram_fsm",
+      "kind": "update",
+      "target": "m_busy",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_sub_l1_wmask_onehot",
+      "kind": "action",
+      "target": "wmask",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_sub_l2_d_ack_legal",
+      "kind": "action",
+      "target": "a_ack",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_sub_l3_d_ack_legal",
+      "kind": "action",
+      "target": "b_ack",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_sub_ram_d_ack_legal",
+      "kind": "action",
+      "target": "m_ack",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_live_ram_countdown",
+      "kind": "liveness",
+      "target": "m_cnt",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_cov_ram_fill",
+      "kind": "cover",
+      "target": "m_ack",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_memsys",
+      "id": "memsys_cov_hit_after_fill",
+      "kind": "cover",
+      "target": "l1_acc",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_assm_start_when_idle",
+      "kind": "assume",
+      "target": "start",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_assm_bump_legal",
+      "kind": "assume",
+      "target": "alloc_bump",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_assm_copy_fits_ufloor",
+      "kind": "assume",
+      "target": "mem_rdata",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_const_core_stall_tied_zero",
+      "kind": "action",
+      "target": "core_stall",
+      "status": "by_construction",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": "cons64_top ties core_stall = 1'b0"
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_rst_state",
+      "kind": "reset",
+      "target": "state",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_out_flags",
+      "kind": "output",
+      "target": "idle",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_out_alloc_reserve",
+      "kind": "output",
+      "target": "alloc_low",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_out_mem_sec_tag",
+      "kind": "output",
+      "target": "mem_sec",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_out_dirty_suppresses_we",
+      "kind": "output",
+      "target": "mem_we",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_inv_regions_disjoint",
+      "kind": "action",
+      "target": "free_off",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_inv_even_alignment",
+      "kind": "action",
+      "target": "free_off",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_upd_flip_start_cpu",
+      "kind": "update",
+      "target": "root_c",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_upd_ulive_in_cells",
+      "kind": "update",
+      "target": "ulive",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_upd_dirty_watch",
+      "kind": "update",
+      "target": "dirty",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_live_lock_at_most_2_steps",
+      "kind": "liveness",
+      "target": "lock",
+      "status": "bounded_clean_depth_36",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_cov_bg_collection_done",
+      "kind": "cover",
+      "target": "done",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_cov_full_ulive",
+      "kind": "cover",
+      "target": "ulive",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_gc",
+      "id": "gc_cov_dirty_abort",
+      "kind": "cover",
+      "target": "dirty",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 36,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_assm_rom_stable_on_stall",
+      "kind": "assume",
+      "target": "rom_q",
+      "status": "assumed_port_only",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_rst_state",
+      "kind": "reset",
+      "target": "state",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_inv_r0_always_nil",
+      "kind": "action",
+      "target": "regs[0]",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_out_status_ports",
+      "kind": "output",
+      "target": "parked",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_out_rom_addr",
+      "kind": "output",
+      "target": "rom_addr",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_fault_priority_code_world",
+      "kind": "update",
+      "target": "ecause",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_fault_priority_priv",
+      "kind": "update",
+      "target": "ecause",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_timer_interrupt_clears_tpend",
+      "kind": "update",
+      "target": "tpend",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_timer_counts_normal_only",
+      "kind": "update",
+      "target": "timer",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_svc_and_eret",
+      "kind": "update",
+      "target": "ns",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_mfs_mts_getu_setu",
+      "kind": "update",
+      "target": "seclimit",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_wait_kick_boot",
+      "kind": "update",
+      "target": "state",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_alu_and_immediates",
+      "kind": "update",
+      "target": "regs",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_alu_tag_fault",
+      "kind": "update",
+      "target": "trap",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_branches_and_jumps",
+      "kind": "update",
+      "target": "pc",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_out_cell_ops_and_sec_check",
+      "kind": "action",
+      "target": "mem_addr",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_upd_read_barrier_and_xchg",
+      "kind": "update",
+      "target": "bar_req",
+      "status": "bounded_clean_depth_12",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_cov_normal_retire",
+      "kind": "cover",
+      "target": "retire",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_cov_read_barrier_redirect",
+      "kind": "cover",
+      "target": "bar_done",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_core",
+      "id": "core_cov_xchg_complete",
+      "kind": "cover",
+      "target": "mem_lock",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 12,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_rst_coord",
+      "kind": "reset",
+      "target": "cst",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_out_port_mutex",
+      "kind": "output",
+      "target": "c_stall",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_upd_rr_arbiter",
+      "kind": "update",
+      "target": "rr",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_act_two_write_cell_atomic",
+      "kind": "action",
+      "target": "alloc_busy",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_act_xchg_atomic_lock",
+      "kind": "action",
+      "target": "c_lock",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_act_gc_waits_for_parked",
+      "kind": "action",
+      "target": "gc_ack",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_upd_gc_turn_order",
+      "kind": "update",
+      "target": "gc_last",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_out_sec_map_gate",
+      "kind": "output",
+      "target": "mem_fault",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_out_global_stop_status",
+      "kind": "output",
+      "target": "halted",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_sub_gc_start_when_idle",
+      "kind": "action",
+      "target": "start_now",
+      "status": "bounded_clean_depth_14",
+      "required_depth": 14,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_sub_core_rom_stable_on_stall",
+      "kind": "action",
+      "target": "rom_q",
+      "status": "bounded_clean_depth_14",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_cov_dual_core_boot_and_retire",
+      "kind": "cover",
+      "target": "retire",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_cov_xchg_contention",
+      "kind": "cover",
+      "target": "c_lock",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    },
+    {
+      "module": "cons64_top",
+      "id": "top_cov_alloc_busy_contention",
+      "kind": "cover",
+      "target": "alloc_busy",
+      "status": "covered",
+      "required_depth": null,
+      "reached_depth": 14,
+      "by_const": null
+    }
+  ]
+}

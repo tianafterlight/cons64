@@ -156,6 +156,14 @@ record a new baseline:
 make baseline
 ```
 
+To check the Lean 4 proofs, generate SystemVerilog assertions from the proved
+models, prove them on the Verilog modules with SymbiYosys and Bitwuzla, and
+run the proof-to-RTL link checks (see [formal/README.md](formal/README.md)):
+
+```bash
+make formal
+```
+
 To measure what the caches and the stride predictor do to a list walk:
 
 ```bash
@@ -391,6 +399,7 @@ them.
 | `tools/bench_smp.py` | The same programs on one, two and four processors |
 | `verif/` | The cocotb testbench: reference model, random program generator, coverage plan, and a check that it notices broken designs |
 | `layout/` | The smallest whole machine placed and routed in SKY130: configuration, pictures of the layout, and a viewer that shows it layer by layer |
+| `formal/` | Compositional formal verification (AssertALL): Lean 4 specifications, models, refinement and bridge proofs, generated SVAs, SymbiYosys tasks, and link safeguards |
 | `tests/`, `tests/lisp/`, `tests/os/` | Assembly programs, Lisp programs and whole systems, with their expected results |
 | `docs/ARCHITECTURE.md` | Word format, instruction set, collector algorithm, caches, the two worlds, several processors |
 | `docs/architecture.svg` | Full hardware, memory hierarchy, dual-world and toolchain architecture diagram |
@@ -425,12 +434,16 @@ them.
    the kernel at a time.
 10. Bound the wait for memory with several processors. Under random
     testing one `cons` waited 20,341 cycles through one collection after
-    another while a second processor kept allocating. It looks as if the
-    others take what a collection frees before the processor that waited
-    for it gets there; that has not been analysed.
+    another while a second processor kept allocating. Formal specification
+    of `cons64_top` and `cons64_gc` identified the mechanism (freed cells
+    are not reserved for cores coming out of `S_GCIDLE`, and `GC_EAGER`
+    re-asserts `gc_want` before the waiting core wins `rr`; see
+    [formal/README.md](formal/README.md)); the hardware change to bound the
+    wait is still open.
 11. Close the gaps the random testbench leaves: programs in which
-    processors share cells, and a formal proof of the rules in
-    `rtl/cons64_top.v`.
+    processors share cells. The rules in `rtl/cons64_top.v` now have a
+    machine-checked Lean 4 specification and bounded SymbiYosys proof in
+    `formal/`.
 
 ## Lineage
 

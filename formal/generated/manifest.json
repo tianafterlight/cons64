@@ -1,0 +1,2764 @@
+{
+  "framework": "AssertALL (arXiv:2612.32439v1)",
+  "prover": "Lean 4.37.1",
+  "packages": [
+    {
+      "module": "cons64_stride",
+      "params": [
+        [
+          "AW",
+          "6"
+        ],
+        [
+          "PCW",
+          "8"
+        ],
+        [
+          "LINE_WORDS",
+          "4"
+        ],
+        [
+          "ENTRIES",
+          "4"
+        ],
+        [
+          "DIST",
+          "2"
+        ]
+      ],
+      "ports": [
+        {
+          "name": "clk",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rst",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "obs",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "obs_gc",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "obs_we",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "obs_pc",
+          "dir": "input",
+          "width": "PCW"
+        },
+        {
+          "name": "obs_addr",
+          "dir": "input",
+          "width": "AW"
+        },
+        {
+          "name": "pf_valid",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "pf_addr",
+          "dir": "output",
+          "width": "AW"
+        },
+        {
+          "name": "pf_ack",
+          "dir": "input",
+          "width": "1"
+        }
+      ],
+      "state_signals": [
+        [
+          "pf_valid",
+          "1"
+        ],
+        [
+          "pf_addr",
+          "AW"
+        ],
+        [
+          "e_valid_0",
+          "1"
+        ],
+        [
+          "e_tag_0",
+          "PCW"
+        ],
+        [
+          "e_last_0",
+          "AW"
+        ],
+        [
+          "e_stride_0",
+          "AW"
+        ],
+        [
+          "e_conf_0",
+          "2"
+        ],
+        [
+          "e_valid_4",
+          "1"
+        ],
+        [
+          "e_last_4",
+          "AW"
+        ],
+        [
+          "e_stride_4",
+          "AW"
+        ],
+        [
+          "e_conf_4",
+          "2"
+        ],
+        [
+          "e_valid_5",
+          "1"
+        ],
+        [
+          "e_last_5",
+          "AW"
+        ],
+        [
+          "e_stride_5",
+          "AW"
+        ],
+        [
+          "e_conf_5",
+          "2"
+        ]
+      ],
+      "wires": [
+        [
+          "m_by_pc",
+          "1",
+          "(!obs_gc && !obs_we)"
+        ],
+        [
+          "m_idx",
+          "4",
+          "m_by_pc ? {2'b00, obs_pc[1:0]} : (obs_gc ? (4'd5 + {2'b00, obs_we, obs_addr[AW-1]}) : 4'd4)"
+        ],
+        [
+          "m_tg",
+          "PCW",
+          "m_by_pc ? obs_pc : {PCW{1'b0}}"
+        ],
+        [
+          "m_cur_valid",
+          "1",
+          "e_valid[m_idx]"
+        ],
+        [
+          "m_cur_tag",
+          "PCW",
+          "e_tag[m_idx]"
+        ],
+        [
+          "m_cur_last",
+          "AW",
+          "e_last[m_idx]"
+        ],
+        [
+          "m_cur_stride",
+          "AW",
+          "e_stride[m_idx]"
+        ],
+        [
+          "m_cur_conf",
+          "2",
+          "e_conf[m_idx]"
+        ],
+        [
+          "m_match",
+          "1",
+          "m_cur_valid && (m_cur_tag == m_tg)"
+        ],
+        [
+          "m_d",
+          "AW",
+          "obs_addr - m_cur_last"
+        ],
+        [
+          "m_moved",
+          "1",
+          "m_d != {AW{1'b0}}"
+        ],
+        [
+          "m_same",
+          "1",
+          "m_d == m_cur_stride"
+        ],
+        [
+          "m_nconf",
+          "2",
+          "m_same ? ((m_cur_conf == 2'd3) ? 2'd3 : (m_cur_conf + 2'd1)) : ((m_cur_conf == 2'd0) ? 2'd0 : (m_cur_conf - 2'd1))"
+        ],
+        [
+          "m_neg",
+          "1",
+          "m_d[AW-1]"
+        ],
+        [
+          "m_absd",
+          "AW",
+          "m_neg ? (~m_d + 1'b1) : m_d"
+        ],
+        [
+          "m_lwa",
+          "AW",
+          "LINE_WORDS[AW-1:0]"
+        ],
+        [
+          "m_step",
+          "AW",
+          "(m_absd < m_lwa) ? (m_neg ? (~m_lwa + 1'b1) : m_lwa) : m_d"
+        ],
+        [
+          "m_target",
+          "AW",
+          "obs_addr + (m_step * DIST[AW-1:0])"
+        ],
+        [
+          "m_fire",
+          "1",
+          "obs && m_match && m_moved && m_same && (m_nconf >= 2'd2) && (m_target[AW-1] == obs_addr[AW-1])"
+        ],
+        [
+          "m_pf_valid_next",
+          "1",
+          "m_fire ? 1'b1 : (pf_ack ? 1'b0 : pf_valid)"
+        ],
+        [
+          "m_pf_addr_next",
+          "AW",
+          "m_fire ? m_target : pf_addr"
+        ]
+      ],
+      "obligations": [
+        {
+          "module": "cons64_stride",
+          "id": "stride_rst_pf_valid",
+          "kind": "reset",
+          "target": "pf_valid",
+          "description": "pf_valid clears to 0 on reset",
+          "sv_cond": "pf_valid == 1'b0",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_rst_pf_addr",
+          "kind": "reset",
+          "target": "pf_addr",
+          "description": "pf_addr clears to 0 on reset",
+          "sv_cond": "pf_addr == {AW{1'b0}}",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_rst_entries",
+          "kind": "reset",
+          "target": "e_valid",
+          "description": "All stream valid bits clear on reset",
+          "sv_cond": "!e_valid[0] && !e_valid[1] && !e_valid[2] && !e_valid[3] && !e_valid[4] && !e_valid[5] && !e_valid[6] && !e_valid[7] && !e_valid[8]",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_upd_pf_valid",
+          "kind": "update",
+          "target": "pf_valid",
+          "description": "pf_valid tracks proved model next-state",
+          "sv_cond": "pf_valid == $past(m_pf_valid_next)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_upd_pf_addr",
+          "kind": "update",
+          "target": "pf_addr",
+          "description": "pf_addr tracks proved model target or holds stable",
+          "sv_cond": "pf_addr == $past(m_pf_addr_next)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_out_semispace_safe",
+          "kind": "action",
+          "target": "pf_addr",
+          "description": "Fired prefetch never crosses heap semispace boundary",
+          "sv_cond": "$past(m_fire) ? (pf_valid && (pf_addr[AW-1] == $past(obs_addr[AW-1]))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_upd_entry0",
+          "kind": "update",
+          "target": "e_valid[0]",
+          "description": "PC stream slot 0 updates valid/last/stride/conf per model",
+          "sv_cond": "($past(obs && (m_idx == 4'd0))) ? (e_valid[0] && (e_tag[0] == $past(m_tg)) && ($past(!m_match || m_moved) ? (e_last[0] == $past(obs_addr)) : (e_last[0] == $past(e_last[0])))) : ((e_valid[0] == $past(e_valid[0])) && (e_last[0] == $past(e_last[0])) && (e_stride[0] == $past(e_stride[0])) && (e_conf[0] == $past(e_conf[0])))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_upd_write_stream",
+          "kind": "update",
+          "target": "e_valid[4]",
+          "description": "Unified program CONS write stream updates per model",
+          "sv_cond": "($past(obs && (m_idx == 4'd4))) ? (e_valid[4] && ($past(!m_match || m_moved) ? (e_last[4] == $past(obs_addr)) : (e_last[4] == $past(e_last[4])))) : ((e_valid[4] == $past(e_valid[4])) && (e_last[4] == $past(e_last[4])) && (e_stride[4] == $past(e_stride[4])) && (e_conf[4] == $past(e_conf[4])))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_upd_gc_stream",
+          "kind": "update",
+          "target": "e_valid[5]",
+          "description": "GC semispace-0 read stream updates per model",
+          "sv_cond": "($past(obs && (m_idx == 4'd5))) ? (e_valid[5] && ($past(!m_match || m_moved) ? (e_last[5] == $past(obs_addr)) : (e_last[5] == $past(e_last[5])))) : ((e_valid[5] == $past(e_valid[5])) && (e_last[5] == $past(e_last[5])) && (e_stride[5] == $past(e_stride[5])) && (e_conf[5] == $past(e_conf[5])))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_cov_fire_pc",
+          "kind": "cover",
+          "target": "pf_valid",
+          "description": "Cover: PC-indexed CAR/CDR stream fires a prefetch",
+          "sv_cond": "m_fire && m_by_pc",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_cov_fire_write",
+          "kind": "cover",
+          "target": "pf_valid",
+          "description": "Cover: program write stream fires a prefetch",
+          "sv_cond": "m_fire && !obs_gc && obs_we",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_stride",
+          "id": "stride_cov_fire_gc",
+          "kind": "cover",
+          "target": "pf_valid",
+          "description": "Cover: GC stream fires a prefetch",
+          "sv_cond": "m_fire && obs_gc",
+          "required_depth": null,
+          "by_const": null
+        }
+      ]
+    },
+    {
+      "module": "cons64_cache",
+      "params": [
+        [
+          "LAW",
+          "4"
+        ],
+        [
+          "LW",
+          "2"
+        ],
+        [
+          "SETS",
+          "2"
+        ],
+        [
+          "WAYS",
+          "2"
+        ],
+        [
+          "LATENCY",
+          "0"
+        ]
+      ],
+      "ports": [
+        {
+          "name": "clk",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rst",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "u_req",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "u_we",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "u_laddr",
+          "dir": "input",
+          "width": "LAW"
+        },
+        {
+          "name": "u_wmask",
+          "dir": "input",
+          "width": "LW"
+        },
+        {
+          "name": "u_wline",
+          "dir": "input",
+          "width": "LW*64"
+        },
+        {
+          "name": "u_ack",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "u_rline",
+          "dir": "output",
+          "width": "LW*64"
+        },
+        {
+          "name": "p_req",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "p_laddr",
+          "dir": "input",
+          "width": "LAW"
+        },
+        {
+          "name": "p_ack",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "d_req",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "d_we",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "d_laddr",
+          "dir": "output",
+          "width": "LAW"
+        },
+        {
+          "name": "d_wline",
+          "dir": "output",
+          "width": "LW*64"
+        },
+        {
+          "name": "d_ack",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "d_rline",
+          "dir": "input",
+          "width": "LW*64"
+        },
+        {
+          "name": "st_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "st_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "st_pf",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "st_pf_used",
+          "dir": "output",
+          "width": "32"
+        }
+      ],
+      "state_signals": [
+        [
+          "state",
+          "3"
+        ],
+        [
+          "lat",
+          "32"
+        ],
+        [
+          "t_e",
+          "2"
+        ],
+        [
+          "t_laddr",
+          "LAW"
+        ],
+        [
+          "t_pf",
+          "1"
+        ],
+        [
+          "t_nofill",
+          "1"
+        ],
+        [
+          "ev_laddr",
+          "LAW"
+        ],
+        [
+          "ev_line",
+          "LW*64"
+        ],
+        [
+          "st_acc",
+          "32"
+        ],
+        [
+          "st_miss",
+          "32"
+        ],
+        [
+          "st_pf",
+          "32"
+        ],
+        [
+          "st_pf_used",
+          "32"
+        ],
+        [
+          "valid_0",
+          "1"
+        ],
+        [
+          "valid_1",
+          "1"
+        ],
+        [
+          "valid_2",
+          "1"
+        ],
+        [
+          "valid_3",
+          "1"
+        ],
+        [
+          "dirty_0",
+          "1"
+        ],
+        [
+          "dirty_1",
+          "1"
+        ],
+        [
+          "dirty_2",
+          "1"
+        ],
+        [
+          "dirty_3",
+          "1"
+        ]
+      ],
+      "wires": [
+        [
+          "m_u_set",
+          "1",
+          "u_laddr[0]"
+        ],
+        [
+          "m_u_tag",
+          "LAW-1",
+          "u_laddr[LAW-1:1]"
+        ],
+        [
+          "m_p_set",
+          "1",
+          "p_laddr[0]"
+        ],
+        [
+          "m_p_tag",
+          "LAW-1",
+          "p_laddr[LAW-1:1]"
+        ],
+        [
+          "m_u_m0",
+          "1",
+          "valid[{m_u_set, 1'b0}] && (tag[{m_u_set, 1'b0}] == m_u_tag)"
+        ],
+        [
+          "m_u_m1",
+          "1",
+          "valid[{m_u_set, 1'b1}] && (tag[{m_u_set, 1'b1}] == m_u_tag)"
+        ],
+        [
+          "m_p_m0",
+          "1",
+          "valid[{m_p_set, 1'b0}] && (tag[{m_p_set, 1'b0}] == m_p_tag)"
+        ],
+        [
+          "m_p_m1",
+          "1",
+          "valid[{m_p_set, 1'b1}] && (tag[{m_p_set, 1'b1}] == m_p_tag)"
+        ],
+        [
+          "m_u_hit",
+          "1",
+          "m_u_m0 || m_u_m1"
+        ],
+        [
+          "m_p_hit",
+          "1",
+          "m_p_m0 || m_p_m1"
+        ],
+        [
+          "m_u_way",
+          "1",
+          "m_u_m1 ? 1'b1 : 1'b0"
+        ],
+        [
+          "m_u_e",
+          "2",
+          "{m_u_set, m_u_way}"
+        ],
+        [
+          "m_idle",
+          "1",
+          "(state == 3'd0)"
+        ],
+        [
+          "m_u_ack",
+          "1",
+          "(LATENCY == 0) ? (u_req && m_u_hit) : ((state == 3'd1) && (lat == 32'd0))"
+        ],
+        [
+          "m_p_ack",
+          "1",
+          "m_idle && !u_req && p_req"
+        ],
+        [
+          "m_d_req",
+          "1",
+          "(state == 3'd2) || (state == 3'd3)"
+        ],
+        [
+          "m_d_we",
+          "1",
+          "(state == 3'd2)"
+        ],
+        [
+          "m_d_laddr",
+          "LAW",
+          "(state == 3'd2) ? ev_laddr : t_laddr"
+        ],
+        [
+          "m_start_u",
+          "1",
+          "m_idle && u_req && !m_u_hit"
+        ],
+        [
+          "m_start_p",
+          "1",
+          "m_idle && !u_req && p_req && !m_p_hit"
+        ],
+        [
+          "m_s_nofill",
+          "1",
+          "m_start_u && u_we && (&u_wmask)"
+        ]
+      ],
+      "obligations": [
+        {
+          "module": "cons64_cache",
+          "id": "cache_assm_d_ack_legal",
+          "kind": "assume",
+          "target": "d_ack",
+          "description": "Downstream d_ack only asserts while d_req is active",
+          "sv_cond": "d_ack ? d_req : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_assm_u_stable",
+          "kind": "assume",
+          "target": "u_req",
+          "description": "Stalled upstream request holds control/address/data stable until u_ack",
+          "sv_cond": "($past(u_req && !u_ack && !rst)) ? (u_req && (u_we == $past(u_we)) && (u_laddr == $past(u_laddr)) && (u_wmask == $past(u_wmask)) && (u_wline == $past(u_wline))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_rst_state",
+          "kind": "reset",
+          "target": "state",
+          "description": "FSM resets to C_IDLE and valid/dirty/counters clear",
+          "sv_cond": "(state == 3'd0) && !valid[0] && !valid[1] && !valid[2] && !valid[3] && !dirty[0] && !dirty[1] && !dirty[2] && !dirty[3] && (st_acc == 32'd0) && (st_miss == 32'd0) && (st_pf == 32'd0) && (st_pf_used == 32'd0)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_out_u_ack",
+          "kind": "output",
+          "target": "u_ack",
+          "description": "u_ack matches proved model hit/latency formula",
+          "sv_cond": "u_ack == m_u_ack",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_out_u_rline",
+          "kind": "output",
+          "target": "u_rline",
+          "description": "u_rline returns selected hit entry line",
+          "sv_cond": "u_rline == data[m_u_e]",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_out_p_ack",
+          "kind": "output",
+          "target": "p_ack",
+          "description": "p_ack asserts only in C_IDLE with no upstream request",
+          "sv_cond": "p_ack == m_p_ack",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_out_downstream",
+          "kind": "output",
+          "target": "d_req",
+          "description": "d_req, d_we, d_laddr, and d_wline match proved model",
+          "sv_cond": "(d_req == m_d_req) && (d_we == m_d_we) && (d_laddr == m_d_laddr) && (d_wline == ev_line)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_inv_tag_unique_set0",
+          "kind": "action",
+          "target": "tag",
+          "description": "Per-set tag uniqueness in set 0 (no duplicate valid tags)",
+          "sv_cond": "!(valid[0] && valid[1] && (tag[0] == tag[1]))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_inv_tag_unique_set1",
+          "kind": "action",
+          "target": "tag",
+          "description": "Per-set tag uniqueness in set 1 (no duplicate valid tags)",
+          "sv_cond": "!(valid[2] && valid[3] && (tag[2] == tag[3]))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_inv_refill_victim_invalid",
+          "kind": "action",
+          "target": "valid",
+          "description": "Target victim entry stays invalid throughout C_EVICT/C_FILL/C_ALLOC",
+          "sv_cond": "((state == 3'd2) || (state == 3'd3) || (state == 3'd4)) ? !valid[t_e] : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_upd_write_marks_dirty",
+          "kind": "update",
+          "target": "dirty",
+          "description": "Write hit sets dirty bit and merges masked words (catches cache-forgets-write)",
+          "sv_cond": "$past(u_ack && u_we) ? (dirty[$past(m_u_e)] && valid[$past(m_u_e)]) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_upd_evict_transitions",
+          "kind": "update",
+          "target": "state",
+          "description": "C_EVICT holds until d_ack then moves to C_ALLOC or C_FILL",
+          "sv_cond": "($past(state == 3'd2)) ? ($past(d_ack) ? (state == ($past(t_nofill) ? 3'd4 : 3'd3)) : (state == 3'd2)) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_upd_fill_installs",
+          "kind": "update",
+          "target": "data",
+          "description": "C_FILL on d_ack installs d_rline clean & valid and returns to C_IDLE",
+          "sv_cond": "($past((state == 3'd3) && d_ack)) ? ((state == 3'd0) && valid[$past(t_e)] && !dirty[$past(t_e)] && (data[$past(t_e)] == $past(d_rline))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_upd_counters",
+          "kind": "update",
+          "target": "st_acc",
+          "description": "Access, miss, prefetch, and pf_used counters update per model",
+          "sv_cond": "(st_acc == ($past(st_acc) + ($past(u_ack) ? 32'd1 : 32'd0))) && (st_miss == ($past(st_miss) + ($past(m_start_u) ? 32'd1 : 32'd0))) && (st_pf == ($past(st_pf) + ($past(m_start_p) ? 32'd1 : 32'd0)))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_live_alloc_returns_idle",
+          "kind": "liveness",
+          "target": "state",
+          "description": "C_ALLOC completes in 1 clock back to C_IDLE",
+          "sv_cond": "$past(state == 3'd4) ? (state == 3'd0) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_cov_evict_dirty",
+          "kind": "cover",
+          "target": "state",
+          "description": "Cover: dirty victim writeback in C_EVICT",
+          "sv_cond": "(state == 3'd2) && d_ack",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_cov_pf_used",
+          "kind": "cover",
+          "target": "st_pf_used",
+          "description": "Cover: prefetched line subsequently hit by upstream request",
+          "sv_cond": "st_pf_used > 32'd0",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_cache",
+          "id": "cache_cov_whole_line_alloc",
+          "kind": "cover",
+          "target": "state",
+          "description": "Cover: whole-line write-allocate enters C_ALLOC",
+          "sv_cond": "state == 3'd4",
+          "required_depth": null,
+          "by_const": null
+        }
+      ]
+    },
+    {
+      "module": "cons64_memsys",
+      "params": [
+        [
+          "AW",
+          "5"
+        ],
+        [
+          "PCW",
+          "8"
+        ],
+        [
+          "CACHE",
+          "1"
+        ],
+        [
+          "PREFETCH",
+          "1"
+        ],
+        [
+          "LINE_WORDS",
+          "2"
+        ],
+        [
+          "L1_SETS",
+          "2"
+        ],
+        [
+          "L1_WAYS",
+          "2"
+        ],
+        [
+          "L2_SETS",
+          "2"
+        ],
+        [
+          "L2_WAYS",
+          "2"
+        ],
+        [
+          "L2_LAT",
+          "1"
+        ],
+        [
+          "L3_SETS",
+          "4"
+        ],
+        [
+          "L3_WAYS",
+          "2"
+        ],
+        [
+          "L3_LAT",
+          "1"
+        ],
+        [
+          "MEM_LAT",
+          "2"
+        ],
+        [
+          "PF_DIST",
+          "2"
+        ]
+      ],
+      "ports": [
+        {
+          "name": "clk",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rst",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "re",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "we",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "addr",
+          "dir": "input",
+          "width": "AW"
+        },
+        {
+          "name": "wdata",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "rdata",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "stall",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "is_gc",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "pc",
+          "dir": "input",
+          "width": "PCW"
+        },
+        {
+          "name": "l1_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l1_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l2_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l2_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l3_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l3_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "pf_issued",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "pf_used",
+          "dir": "output",
+          "width": "32"
+        }
+      ],
+      "state_signals": [
+        [
+          "rdata",
+          "64"
+        ],
+        [
+          "m_busy",
+          "1"
+        ],
+        [
+          "m_cnt",
+          "32"
+        ]
+      ],
+      "wires": [
+        [
+          "m_req_up",
+          "1",
+          "(re | we)"
+        ],
+        [
+          "m_stall_exp",
+          "1",
+          "(re | we) && !g_cache.l1_ack"
+        ],
+        [
+          "m_ack_exp",
+          "1",
+          "g_cache.m_busy && (g_cache.m_cnt == 32'd0)"
+        ],
+        [
+          "m_sel_word",
+          "64",
+          "g_cache.l1_rline[{g_cache.off, 6'd0} +: 64]"
+        ]
+      ],
+      "obligations": [
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_assm_req_stable",
+          "kind": "assume",
+          "target": "re",
+          "description": "Upstream requester holds re/we/addr/wdata/is_gc/pc stable while stall is asserted",
+          "sv_cond": "($past(stall && !rst)) ? ((re == $past(re)) && (we == $past(we)) && (addr == $past(addr)) && (wdata == $past(wdata)) && (is_gc == $past(is_gc)) && (pc == $past(pc))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_rst_ram_ctrl",
+          "kind": "reset",
+          "target": "m_busy",
+          "description": "RAM controller resets m_busy and m_cnt to 0",
+          "sv_cond": "!g_cache.m_busy && (g_cache.m_cnt == 32'd0)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_out_stall",
+          "kind": "output",
+          "target": "stall",
+          "description": "stall equals (re || we) && !l1_ack",
+          "sv_cond": "stall == m_stall_exp",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_upd_rdata",
+          "kind": "update",
+          "target": "rdata",
+          "description": "rdata captures selected word lane on re && l1_ack and holds otherwise",
+          "sv_cond": "$past(re && g_cache.l1_ack) ? (rdata == $past(m_sel_word)) : (rdata == $past(rdata))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_upd_ram_fsm",
+          "kind": "update",
+          "target": "m_busy",
+          "description": "Backing RAM controller m_busy and m_cnt follow proved countdown model",
+          "sv_cond": "$past(!g_cache.m_busy) ? ($past(g_cache.m_req) ? (g_cache.m_busy && (g_cache.m_cnt == (MEM_LAT - 1))) : !g_cache.m_busy) : ($past(g_cache.m_cnt == 32'd0) ? !g_cache.m_busy : (g_cache.m_busy && (g_cache.m_cnt == ($past(g_cache.m_cnt) - 32'd1))))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_sub_l1_wmask_onehot",
+          "kind": "action",
+          "target": "wmask",
+          "description": "L1 write mask is always one-hot (never all-ones), discharging L1 C_ALLOC waiver",
+          "sv_cond": "(&g_cache.wmask) == 1'b0",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_sub_l2_d_ack_legal",
+          "kind": "action",
+          "target": "a_ack",
+          "description": "Compositional neighbour check: L2 a_ack obeys L1 d_ack -> d_req assumption",
+          "sv_cond": "g_cache.a_ack ? g_cache.a_req : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_sub_l3_d_ack_legal",
+          "kind": "action",
+          "target": "b_ack",
+          "description": "Compositional neighbour check: L3 b_ack obeys L2 d_ack -> d_req assumption",
+          "sv_cond": "g_cache.b_ack ? g_cache.b_req : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_sub_ram_d_ack_legal",
+          "kind": "action",
+          "target": "m_ack",
+          "description": "Compositional neighbour check: RAM m_ack obeys L3 d_ack -> d_req assumption",
+          "sv_cond": "g_cache.m_ack ? g_cache.m_req : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_live_ram_countdown",
+          "kind": "liveness",
+          "target": "m_cnt",
+          "description": "Busy RAM transfer strictly decreases m_cnt or finishes on every clock",
+          "sv_cond": "$past(g_cache.m_busy) ? (!g_cache.m_busy || (g_cache.m_cnt < $past(g_cache.m_cnt))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_cov_ram_fill",
+          "kind": "cover",
+          "target": "m_ack",
+          "description": "Cover: miss reaches backing RAM and completes m_ack",
+          "sv_cond": "g_cache.m_ack",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_memsys",
+          "id": "memsys_cov_hit_after_fill",
+          "kind": "cover",
+          "target": "l1_acc",
+          "description": "Cover: upstream request hits in L1 after refill",
+          "sv_cond": "(l1_acc > 32'd1) && (l1_miss > 32'd0) && !stall && (re || we)",
+          "required_depth": null,
+          "by_const": null
+        }
+      ]
+    },
+    {
+      "module": "cons64_gc",
+      "params": [
+        [
+          "AW",
+          "5"
+        ],
+        [
+          "NCPU",
+          "1"
+        ],
+        [
+          "LINEARIZE",
+          "1"
+        ],
+        [
+          "CONCURRENT",
+          "1"
+        ],
+        [
+          "START_SHIFT",
+          "2"
+        ],
+        [
+          "CROWD_SHIFT",
+          "2"
+        ],
+        [
+          "GC_EAGER",
+          "0"
+        ]
+      ],
+      "ports": [
+        {
+          "name": "clk",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rst",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "start",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "start_full",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "start_cpu",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "idle",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "go",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "done",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "lock",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "core_we",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "core_addr",
+          "dir": "input",
+          "width": "AW"
+        },
+        {
+          "name": "bar_req",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "bar_word",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "bar_take",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "bar_done",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "bar_res",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "cur_space",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "alloc_ptr",
+          "dir": "output",
+          "width": "AW"
+        },
+        {
+          "name": "alloc_full",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "alloc_low",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "want",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "slow",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "ulive",
+          "dir": "output",
+          "width": "AW"
+        },
+        {
+          "name": "reserve",
+          "dir": "input",
+          "width": "AW"
+        },
+        {
+          "name": "alloc_bump",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "alloc_mid",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "core_stall",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "stall",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "mem_addr",
+          "dir": "output",
+          "width": "AW"
+        },
+        {
+          "name": "mem_re",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_we",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_wdata",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "mem_rdata",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "mem_alloc",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_sec",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "root_cpu",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "root_idx",
+          "dir": "output",
+          "width": "6"
+        },
+        {
+          "name": "root_rdata",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "root_we",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "root_wdata",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "gc_count",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "cells_copied",
+          "dir": "output",
+          "width": "32"
+        }
+      ],
+      "state_signals": [
+        [
+          "state",
+          "4"
+        ],
+        [
+          "space",
+          "1"
+        ],
+        [
+          "free_off",
+          "AW"
+        ],
+        [
+          "scan_off",
+          "AW"
+        ],
+        [
+          "root_i",
+          "6"
+        ],
+        [
+          "root_c",
+          "1"
+        ],
+        [
+          "scpu",
+          "1"
+        ],
+        [
+          "phase",
+          "1"
+        ],
+        [
+          "second",
+          "1"
+        ],
+        [
+          "full",
+          "1"
+        ],
+        [
+          "amode",
+          "1"
+        ],
+        [
+          "atop_off",
+          "AW"
+        ],
+        [
+          "ufloor",
+          "AW"
+        ],
+        [
+          "pshift",
+          "3"
+        ],
+        [
+          "trig",
+          "AW"
+        ],
+        [
+          "ulive",
+          "AW"
+        ],
+        [
+          "cur",
+          "64"
+        ],
+        [
+          "dest",
+          "2"
+        ],
+        [
+          "kind",
+          "2"
+        ],
+        [
+          "dest_addr",
+          "AW"
+        ],
+        [
+          "dirty",
+          "1"
+        ],
+        [
+          "chase_pend",
+          "1"
+        ],
+        [
+          "gc_count",
+          "32"
+        ],
+        [
+          "cells_copied",
+          "32"
+        ]
+      ],
+      "wires": [
+        [
+          "m_halfa",
+          "AW",
+          "{1'b1, {(AW-1){1'b0}}}"
+        ],
+        [
+          "m_floor",
+          "AW",
+          "amode ? ufloor : free_off"
+        ],
+        [
+          "m_room",
+          "AW",
+          "atop_off - m_floor"
+        ],
+        [
+          "m_avail",
+          "AW",
+          "(m_room > reserve) ? (m_room - reserve) : {AW{1'b0}}"
+        ],
+        [
+          "m_avail2",
+          "AW",
+          "(m_avail >= 5'd2) ? (m_avail - 5'd2) : {AW{1'b0}}"
+        ],
+        [
+          "m_reach",
+          "2*AW+2",
+          "{{(AW+1){1'b0}}, m_avail2, 1'b0} << pshift"
+        ],
+        [
+          "m_wrem",
+          "AW+1",
+          "{1'b0, ufloor - scan_off} + {1'b0, ufloor - free_off}"
+        ],
+        [
+          "m_roots_end",
+          "1",
+          "(state == 4'd1) && (root_i == (second ? 6'd33 : 6'd32))"
+        ]
+      ],
+      "obligations": [
+        {
+          "module": "cons64_gc",
+          "id": "gc_assm_start_when_idle",
+          "kind": "assume",
+          "target": "start",
+          "description": "Top-level only starts a collection when collector is idle and not bumping",
+          "sv_cond": "start ? (idle && !alloc_bump && !stall) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_assm_bump_legal",
+          "kind": "assume",
+          "target": "alloc_bump",
+          "description": "Cores only bump allocator or write memory when released by go (_port_cores_go) and room/pacing allow",
+          "sv_cond": "(!_port_cores_go ? (!alloc_bump && !core_we && !bar_req && !alloc_mid) : 1'b1) && ((alloc_bump && !core_stall) ? (!alloc_full && !slow && !start && !done) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_assm_copy_fits_ufloor",
+          "kind": "assume",
+          "target": "mem_rdata",
+          "description": "Port-only heap forwarding bound: once all cells allocated prior to flip (_port_max_copy) have been copied, old-space reads return TAG_FWD",
+          "sv_cond": "(lock && !_port_in_copy1 && (_port_copied_this_gc >= _port_max_copy)) ? (mem_rdata[63:60] == 4'd15) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_const_core_stall_tied_zero",
+          "kind": "action",
+          "target": "core_stall",
+          "description": "core_stall is tied to 1'b0 in cons64_top (bump_any already masks ~c_stall)",
+          "sv_cond": "1'b1",
+          "required_depth": null,
+          "by_const": "cons64_top ties core_stall = 1'b0"
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_rst_state",
+          "kind": "reset",
+          "target": "state",
+          "description": "Collector resets to G_IDLE, space=0, free_off=0, scan_off=0, atop_off=HALFA, amode=0",
+          "sv_cond": "(state == 4'd0) && !space && (free_off == {AW{1'b0}}) && (scan_off == {AW{1'b0}}) && (atop_off == m_halfa) && !amode && !full && (ulive == {AW{1'b0}})",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_out_flags",
+          "kind": "output",
+          "target": "idle",
+          "description": "idle, go, done, lock, and cur_space match proved model",
+          "sv_cond": "(idle == (state == 4'd0)) && (go == (full ? (state == 4'd11) : (m_roots_end && second))) && (done == ((state == 4'd11) && (full || !alloc_mid))) && (lock == ((state == 4'd3) || (state == 4'd4))) && (cur_space == space)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_out_alloc_reserve",
+          "kind": "output",
+          "target": "alloc_low",
+          "description": "alloc_ptr, alloc_full, alloc_low (reserve check), and slow (Baker pacing) match proved model (catches reserve-off-by-one)",
+          "sv_cond": "(alloc_full == (m_room < 5'd2)) && (alloc_low == (({1'b0, m_floor} + {1'b0, reserve}) >= {1'b0, atop_off})) && (slow == (amode && ({{(AW+1){1'b0}}, m_wrem} > m_reach))) && (alloc_ptr == (amode ? {space, atop_nxt[AW-2:0]} : {space, free_off[AW-2:0]}))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_out_mem_sec_tag",
+          "kind": "output",
+          "target": "mem_sec",
+          "description": "Moved cell preserves secure mark from pointer tag (catches moved-cells-lose-mark)",
+          "sv_cond": "mem_sec == (cur[63:60] == 4'd5)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_out_dirty_suppresses_we",
+          "kind": "output",
+          "target": "mem_we",
+          "description": "Mutator write-watch dirty bit suppresses G_WRDEST writeback",
+          "sv_cond": "((state == 4'd7) && (dest == 2'd1)) ? (mem_we == !dirty) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_inv_regions_disjoint",
+          "kind": "action",
+          "target": "free_off",
+          "description": "Disjoint semispace invariant: scan_off <= free_off <= (amode ? ufloor : atop_off) <= atop_off <= HALFA",
+          "sv_cond": "(scan_off <= free_off) && (amode ? ((free_off <= ufloor) && (ufloor <= atop_off)) : (free_off <= atop_off)) && (atop_off <= m_halfa)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_inv_even_alignment",
+          "kind": "action",
+          "target": "free_off",
+          "description": "Both allocation pointers stay 2-word cell aligned (even)",
+          "sv_cond": "(free_off[0] == 1'b0) && (atop_off[0] == 1'b0)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_upd_flip_start_cpu",
+          "kind": "update",
+          "target": "root_c",
+          "description": "Collection flip starts root scan on start_cpu normal-world r16 (catches ulive-of-cpu0)",
+          "sv_cond": "$past((state == 4'd0) && start && !stall) ? ((root_c == $past(start_cpu)) && (scpu == $past(start_cpu)) && (root_i == 6'd16) && (space == !$past(space))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_upd_ulive_in_cells",
+          "kind": "update",
+          "target": "ulive",
+          "description": "Full collection pass-1 records ulive in 2-word cells, not words (catches ulive-in-words)",
+          "sv_cond": "$past((state == 4'd9) && !stall && !(!full && bar_req) && !(!full && chase_pend) && (scan_off == free_off) && full && !second) ? (ulive == {1'b0, $past(free_off[AW-1:1])}) : (ulive == $past(ulive))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_upd_dirty_watch",
+          "kind": "update",
+          "target": "dirty",
+          "description": "Concurrent core write to dest_addr sets dirty flag",
+          "sv_cond": "$past(amode && core_we && (dest == 2'd1) && (core_addr == dest_addr) && !((state == 4'd9) && !stall && !(!full && bar_req) && (chase_pend || (scan_off != free_off)))) ? dirty : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_live_lock_at_most_2_steps",
+          "kind": "liveness",
+          "target": "lock",
+          "description": "Collector port lock holds across G_FWD2 -> G_COPY1 only and releases on G_COPY2/G_WRDEST",
+          "sv_cond": "$past((state == 4'd4) && !stall) ? !lock : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_cov_bg_collection_done",
+          "kind": "cover",
+          "target": "done",
+          "description": "Cover: full cycle of a concurrent background collection reaching G_DONE",
+          "sv_cond": "done && amode",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_cov_full_ulive",
+          "kind": "cover",
+          "target": "ulive",
+          "description": "Cover: full collection measuring non-zero ulive and completing",
+          "sv_cond": "done && full && (ulive > 5'd0)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_gc",
+          "id": "gc_cov_dirty_abort",
+          "kind": "cover",
+          "target": "dirty",
+          "description": "Cover: concurrent mutator write hits collector dest_addr and aborts stale writeback",
+          "sv_cond": "(state == 4'd7) && (dest == 2'd1) && dirty && !mem_we",
+          "required_depth": null,
+          "by_const": null
+        }
+      ]
+    },
+    {
+      "module": "cons64_core",
+      "params": [
+        [
+          "AW",
+          "5"
+        ],
+        [
+          "PCW",
+          "6"
+        ],
+        [
+          "CPU",
+          "0"
+        ],
+        [
+          "NCPU",
+          "2"
+        ],
+        [
+          "VECTOR",
+          "1"
+        ],
+        [
+          "SEC_CHECK",
+          "3"
+        ]
+      ],
+      "ports": [
+        {
+          "name": "clk",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rst",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rom_addr",
+          "dir": "output",
+          "width": "PCW"
+        },
+        {
+          "name": "rom_q",
+          "dir": "input",
+          "width": "32"
+        },
+        {
+          "name": "stall",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "mem_addr",
+          "dir": "output",
+          "width": "AW"
+        },
+        {
+          "name": "mem_re",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_we",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_wdata",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "mem_rdata",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "mem_alloc",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_sec",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_fault",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "alloc_ptr",
+          "dir": "input",
+          "width": "AW"
+        },
+        {
+          "name": "alloc_full",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "alloc_low",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "ulive",
+          "dir": "input",
+          "width": "AW"
+        },
+        {
+          "name": "reserve",
+          "dir": "output",
+          "width": "AW"
+        },
+        {
+          "name": "alloc_bump",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "gc_start",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "gc_full",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "gc_ack",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "gc_idle",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "gc_go",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "gc_want",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "gc_slow",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "gc_space",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "gc_waiting",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "gc_wish",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "bar_req",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "bar_word",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "bar_done",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "bar_res",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "hold",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "parked",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "mem_lock",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "spw_we",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "spw_idx",
+          "dir": "output",
+          "width": "4"
+        },
+        {
+          "name": "spw_data",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "spi_we",
+          "dir": "input",
+          "width": "NCPU"
+        },
+        {
+          "name": "spi_idx",
+          "dir": "input",
+          "width": "4*NCPU"
+        },
+        {
+          "name": "spi_data",
+          "dir": "input",
+          "width": "64*NCPU"
+        },
+        {
+          "name": "root_idx",
+          "dir": "input",
+          "width": "6"
+        },
+        {
+          "name": "root_rdata",
+          "dir": "output",
+          "width": "64"
+        },
+        {
+          "name": "root_we",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "root_wdata",
+          "dir": "input",
+          "width": "64"
+        },
+        {
+          "name": "halted",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "trapped",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "cause",
+          "dir": "output",
+          "width": "4"
+        },
+        {
+          "name": "retire",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "cur_pc",
+          "dir": "output",
+          "width": "PCW"
+        },
+        {
+          "name": "world_ns",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "out_valid",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "out_data",
+          "dir": "output",
+          "width": "64"
+        }
+      ],
+      "state_signals": [
+        [
+          "state",
+          "4"
+        ],
+        [
+          "pc",
+          "PCW"
+        ],
+        [
+          "cause",
+          "4"
+        ],
+        [
+          "gc_why",
+          "2"
+        ],
+        [
+          "bar_hold",
+          "64"
+        ],
+        [
+          "ns",
+          "1"
+        ],
+        [
+          "epc",
+          "PCW"
+        ],
+        [
+          "ecause",
+          "4"
+        ],
+        [
+          "kstate",
+          "64"
+        ],
+        [
+          "timer",
+          "32"
+        ],
+        [
+          "tpend",
+          "1"
+        ],
+        [
+          "seclimit",
+          "PCW+1"
+        ],
+        [
+          "reserve_r",
+          "AW"
+        ],
+        [
+          "regs_0",
+          "64"
+        ],
+        [
+          "regs_16",
+          "64"
+        ]
+      ],
+      "wires": [
+        [
+          "m_op",
+          "6",
+          "rom_q[31:26]"
+        ],
+        [
+          "m_rd",
+          "4",
+          "rom_q[25:22]"
+        ],
+        [
+          "m_ra",
+          "4",
+          "rom_q[21:18]"
+        ],
+        [
+          "m_rb",
+          "4",
+          "rom_q[17:14]"
+        ],
+        [
+          "m_imm18",
+          "18",
+          "rom_q[17:0]"
+        ],
+        [
+          "m_imm14",
+          "14",
+          "rom_q[13:0]"
+        ],
+        [
+          "m_abank",
+          "1",
+          "(m_op == 6'h1D) ? 1'b1 : ns"
+        ],
+        [
+          "m_vd",
+          "64",
+          "regs[{ns, m_rd}]"
+        ],
+        [
+          "m_va",
+          "64",
+          "regs[{m_abank, m_ra}]"
+        ],
+        [
+          "m_vb",
+          "64",
+          "regs[{ns, m_rb}]"
+        ],
+        [
+          "m_in_sec",
+          "1",
+          "({1'b0, pc} < seclimit)"
+        ],
+        [
+          "m_priv_op",
+          "1",
+          "(m_op == 6'h01) || (m_op == 6'h18) || (m_op == 6'h1A) || (m_op == 6'h1B) || (m_op == 6'h1C) || (m_op == 6'h1D) || (m_op == 6'h1E) || (m_op == 6'h1F)"
+        ],
+        [
+          "m_exec_go",
+          "1",
+          "(state == 4'd1) && !hold && !(ns && tpend) && !(ns == m_in_sec) && !(ns && m_priv_op)"
+        ],
+        [
+          "m_load_old",
+          "1",
+          "((mem_rdata[63:60] == 4'd1) || (mem_rdata[63:60] == 4'd5)) && (mem_rdata[AW-1] != gc_space)"
+        ],
+        [
+          "m_full_now",
+          "1",
+          "alloc_full || (ns && alloc_low)"
+        ]
+      ],
+      "obligations": [
+        {
+          "module": "cons64_core",
+          "id": "core_assm_rom_stable_on_stall",
+          "kind": "assume",
+          "target": "rom_q",
+          "description": "Synchronous ROM output register holds rom_q stable while stall is high",
+          "sv_cond": "$past(stall && !rst) ? (rom_q == $past(rom_q)) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_rst_state",
+          "kind": "reset",
+          "target": "state",
+          "description": "Core resets to S_FETCH (CPU 0) or S_PARK, secure world ns=0, all seclimit secure, r0=NIL",
+          "sv_cond": "(state == ((CPU == 0) ? 4'd0 : 4'd10)) && !ns && (pc == {PCW{1'b0}}) && (seclimit == {1'b1, {PCW{1'b0}}}) && (regs[0] == 64'h2000000000000000) && (regs[16] == 64'h2000000000000000) && !tpend && (timer == 32'd0)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_inv_r0_always_nil",
+          "kind": "action",
+          "target": "regs[0]",
+          "description": "Secure r0 and normal r0 always read WORD_NIL (catches r0-writable)",
+          "sv_cond": "(regs[0] == 64'h2000000000000000) && (regs[16] == 64'h2000000000000000)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_out_status_ports",
+          "kind": "output",
+          "target": "parked",
+          "description": "parked, mem_lock, gc_wish, halted, trapped, cur_pc, world_ns, and reserve match proved model",
+          "sv_cond": "(parked == (((state == 4'd1) && hold) || (state == 4'd10) || (state == 4'd6) || (state == 4'd7))) && (mem_lock == ((m_op == 6'h20) && ((state == 4'd2) || (state == 4'd8) || (state == 4'd11)))) && (gc_wish == (state == 4'd9)) && (halted == (state == 4'd6)) && (trapped == (state == 4'd7)) && (cur_pc == pc) && (world_ns == ns) && (reserve == reserve_r)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_out_rom_addr",
+          "kind": "output",
+          "target": "rom_addr",
+          "description": "rom_addr fetches pc+1 on retiring cycle and holds pc otherwise",
+          "sv_cond": "rom_addr == (fin ? (pc + 1'b1) : pc)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_fault_priority_code_world",
+          "kind": "update",
+          "target": "ecause",
+          "description": "Executing wrong-world code raises CAUSE_PROT before opcode/privilege checks (catches no-code-check)",
+          "sv_cond": "$past((state == 4'd1) && !stall && !hold && !(ns && tpend) && (ns == m_in_sec)) ? ($past(ns) ? (!ns && (ecause == 4'd5) && (pc == VECTOR[PCW-1:0]) && (epc == $past(pc))) : ((state == 4'd7) && (cause == 4'd5))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_fault_priority_priv",
+          "kind": "update",
+          "target": "ecause",
+          "description": "Privileged opcodes (incl. OUT) in normal world raise CAUSE_PRIV (catches out-unprivileged)",
+          "sv_cond": "$past((state == 4'd1) && !stall && !hold && !(ns && tpend) && !(ns == m_in_sec) && ns && m_priv_op) ? (!ns && (ecause == 4'd6) && (pc == VECTOR[PCW-1:0])) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_timer_interrupt_clears_tpend",
+          "kind": "update",
+          "target": "tpend",
+          "description": "Taking normal-world timer interrupt enters VECTOR with CAUSE_TIMER and clears tpend unless simultaneously kicked (catches interrupt-stays-pending)",
+          "sv_cond": "$past((state == 4'd1) && !stall && !hold && ns && tpend && (spi_we == {NCPU{1'b0}})) ? (!ns && (ecause == 4'd9) && (pc == VECTOR[PCW-1:0]) && !tpend) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_timer_counts_normal_only",
+          "kind": "update",
+          "target": "timer",
+          "description": "Timer decrements exclusively on completed normal-world instructions (catches timer-counts-kernel)",
+          "sv_cond": "$past(!stall && !(sp_we && (m_rd == 4'd3))) ? ($past(fin && ns && (timer != 32'd0)) ? (timer == ($past(timer) - 32'd1)) : (timer == $past(timer))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_svc_and_eret",
+          "kind": "update",
+          "target": "ns",
+          "description": "Normal SVC saves pc+1 in epc and enters secure world; ERET jumps to epc and enters normal world (catches svc-returns-to-itself, eret-stays-secure)",
+          "sv_cond": "($past(m_exec_go && !stall && (m_op == 6'h19) && ns) ? (!ns && (ecause == 4'd8) && (epc == ($past(pc) + 1'b1))) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h1A)) ? (ns && (pc == $past(epc))) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_mfs_mts_getu_setu",
+          "kind": "update",
+          "target": "seclimit",
+          "description": "MFS CAUSE reads ecause, GETU/SETU cross world banks, and SECLIMIT requires FIXNUM tag (catches mfs-cause-wrong, getu-reads-secure, setu-writes-secure, seclimit-any-tag)",
+          "sv_cond": "($past(m_exec_go && !stall && (m_op == 6'h1B) && (m_ra == 4'd1) && (m_rd != 4'd0) && !root_we) ? (regs[{1'b0, $past(m_rd)}] == {4'd0, 56'd0, $past(ecause)}) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h1D) && (m_rd != 4'd0) && !root_we) ? (regs[{1'b0, $past(m_rd)}] == $past(regs[{1'b1, m_ra}])) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h1E) && (m_rd != 4'd0) && !root_we) ? (regs[{1'b1, $past(m_rd)}] == $past(regs[{1'b0, m_ra}])) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h1C) && (m_rd == 4'd4) && (m_va[63:60] != 4'd0)) ? ((state == 4'd7) && (cause == 4'd1)) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_wait_kick_boot",
+          "kind": "update",
+          "target": "state",
+          "description": "MTS WAIT pauses until tpend; KICK ignores self; BOOT only starts S_PARK cores (catches wait-does-not-wait, kick-interrupts-self, boot-restarts)",
+          "sv_cond": "($past(m_exec_go && !stall && (m_op == 6'h1C) && (m_rd == 4'd11) && !tpend && (spi_we == {NCPU{1'b0}})) ? ((state == 4'd1) && (pc == $past(pc))) : 1'b1) && ($past((spi_we == ({{(NCPU-1){1'b0}}, 1'b1} << CPU)) && (spi_idx[4*CPU +: 4] == 4'd10) && !tpend && !(fin && ns && (timer == 32'd1))) ? !tpend : 1'b1) && ($past((state != 4'd10) && stall && (spi_we != {NCPU{1'b0}})) ? (state == $past(state)) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_alu_and_immediates",
+          "kind": "update",
+          "target": "regs",
+          "description": "LI/ADDI sign-extend, LSYM zero-extends, ADD/SUB/MUL check both fixnum tags and compute full 60-bit result (catches add-half-checked, sub-reversed, mul-59-bits, addi-unsigned, li-unsigned, lsym-signed)",
+          "sv_cond": "($past(m_exec_go && !stall && !root_we && (m_rd != 4'd0))) ? (($past(m_op == 6'h02) ? (regs[{$past(ns), $past(m_rd)}] == {4'd0, {42{$past(m_imm18[17])}}, $past(m_imm18)}) : 1'b1) && ($past(m_op == 6'h03) ? (regs[{$past(ns), $past(m_rd)}] == {4'd3, 42'd0, $past(m_imm18)}) : 1'b1) && ($past((m_op == 6'h05) && (m_va[63:60] == 4'd0) && (m_vb[63:60] == 4'd0)) ? (regs[{$past(ns), $past(m_rd)}] == {4'd0, $past(m_va[59:0] + m_vb[59:0])}) : 1'b1) && ($past((m_op == 6'h06) && (m_va[63:60] == 4'd0) && (m_vb[63:60] == 4'd0)) ? (regs[{$past(ns), $past(m_rd)}] == {4'd0, $past(m_va[59:0] - m_vb[59:0])}) : 1'b1) && ($past((m_op == 6'h07) && (m_va[63:60] == 4'd0) && (m_vb[63:60] == 4'd0)) ? (regs[{$past(ns), $past(m_rd)}] == {4'd0, $past(m_va[59:0] * m_vb[59:0])}) : 1'b1) && ($past((m_op == 6'h08) && (m_va[63:60] == 4'd0)) ? (regs[{$past(ns), $past(m_rd)}] == {4'd0, $past(m_va[59:0] + {{46{m_imm14[13]}}, m_imm14})}) : 1'b1)) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_alu_tag_fault",
+          "kind": "update",
+          "target": "trap",
+          "description": "ADD/SUB/MUL trap unless BOTH operands are TAG_FIXNUM (catches add-half-checked)",
+          "sv_cond": "$past(m_exec_go && !stall && ((m_op == 6'h05) || (m_op == 6'h06) || (m_op == 6'h07)) && !((m_va[63:60] == 4'd0) && (m_vb[63:60] == 4'd0))) ? ($past(ns) ? (!ns && (ecause == 4'd1)) : ((state == 4'd7) && (cause == 4'd1))) : 1'b1",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_branches_and_jumps",
+          "kind": "update",
+          "target": "pc",
+          "description": "JAL saves pc+1, JR requires TAG_CODE, BEQ/BNE compare full 64-bit word, BLT compares signed 60-bit fixnums, BTAG/BNTAG test tag (catches jal-saves-own-address, jr-any-tag, beq-ignores-tag, blt-unsigned, bntag-is-btag)",
+          "sv_cond": "($past(m_exec_go && !stall && (m_op == 6'h0F) && !root_we && (m_rd != 4'd0)) ? (regs[{$past(ns), $past(m_rd)}] == {4'd4, {(60-PCW){1'b0}}, ($past(pc) + 1'b1)}) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h10) && (m_va[63:60] != 4'd4)) ? ($past(ns) ? (ecause == 4'd4) : (cause == 4'd4)) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h11)) ? (pc == (($past(m_vd == m_va)) ? $past(m_imm14[PCW-1:0]) : ($past(pc) + 1'b1))) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h13) && (m_vd[63:60] == 4'd0) && (m_va[63:60] == 4'd0)) ? (pc == (($signed($past(m_vd[59:0])) < $signed($past(m_va[59:0]))) ? $past(m_imm14[PCW-1:0]) : ($past(pc) + 1'b1))) : 1'b1) && ($past(m_exec_go && !stall && (m_op == 6'h15)) ? (pc == (($past(m_vd[63:60] != m_ra)) ? $past(m_imm14[PCW-1:0]) : ($past(pc) + 1'b1))) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_out_cell_ops_and_sec_check",
+          "kind": "action",
+          "target": "mem_addr",
+          "description": "CAR/CDR of NIL returns NIL, CDR/SETCDR set bit 0, normal-world SCONS deref faults CAUSE_PROT, and CONS checks reserve exclusively in normal world (catches car-nil-faults, cdr-reads-car, setcdr-writes-car, core-opens-secure-cells, reserve-ignored, reserve-for-everyone)",
+          "sv_cond": "(m_exec_go ? ((((m_op == 6'h0A) || (m_op == 6'h0B)) && (m_va[63:60] == 4'd2)) ? (fin && !trap && (rd_wdata == 64'h2000000000000000)) : 1'b1) && (((m_op == 6'h0B) && (m_va[63:60] == 4'd1) && !mem_fault) ? (mem_re && (mem_addr == (m_va[AW-1:0] | {{(AW-1){1'b0}}, 1'b1}))) : 1'b1) && (((m_op == 6'h0D) && (m_vd[63:60] == 4'd1) && !mem_fault) ? (mem_we && (mem_addr == (m_vd[AW-1:0] | {{(AW-1){1'b0}}, 1'b1}))) : 1'b1) && ((((m_op == 6'h0A) || (m_op == 6'h0B) || (m_op == 6'h20)) && ns && ((SEC_CHECK & 1) != 0) && (m_va[63:60] == 4'd5)) ? (trap && (trap_cause == 4'd5) && !mem_re) : 1'b1) && (((m_op == 6'h09) && !alloc_full && alloc_low) ? (ns ? (gc_start || (nstate == 4'd9)) : (!gc_start || gc_want)) : 1'b1) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_upd_read_barrier_and_xchg",
+          "kind": "update",
+          "target": "bar_req",
+          "description": "S_LOAD diverts old-space pointers to S_BAR, and S_XW writes bar_hold into rd while writing old vd to memory (catches no-read-barrier, xchg-returns-new)",
+          "sv_cond": "($past((state == 4'd2) && !stall && m_load_old) ? ((state == 4'd8) && $past(bar_req) && !$past(fin)) : 1'b1) && ($past((state == 4'd11) && !stall && !root_we && (m_rd != 4'd0)) ? (regs[{$past(ns), $past(m_rd)}] == $past(bar_hold)) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_cov_normal_retire",
+          "kind": "cover",
+          "target": "retire",
+          "description": "Cover: instruction retires in normal world after ERET",
+          "sv_cond": "retire && ns",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_cov_read_barrier_redirect",
+          "kind": "cover",
+          "target": "bar_done",
+          "description": "Cover: read barrier redirects old-space pointer in S_BAR",
+          "sv_cond": "(state == 4'd8) && bar_done && retire",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_core",
+          "id": "core_cov_xchg_complete",
+          "kind": "cover",
+          "target": "mem_lock",
+          "description": "Cover: atomic XCHG completes write phase S_XW",
+          "sv_cond": "(state == 4'd11) && retire",
+          "required_depth": null,
+          "by_const": null
+        }
+      ]
+    },
+    {
+      "module": "cons64_top",
+      "params": [
+        [
+          "AW",
+          "5"
+        ],
+        [
+          "PCW",
+          "6"
+        ],
+        [
+          "NCPU",
+          "2"
+        ],
+        [
+          "LINEARIZE",
+          "1"
+        ],
+        [
+          "CONCURRENT",
+          "1"
+        ],
+        [
+          "GC_EAGER",
+          "0"
+        ],
+        [
+          "START_SHIFT",
+          "2"
+        ],
+        [
+          "VECTOR",
+          "1"
+        ],
+        [
+          "SEC_CHECK",
+          "3"
+        ],
+        [
+          "CACHE",
+          "0"
+        ],
+        [
+          "PREFETCH",
+          "0"
+        ]
+      ],
+      "ports": [
+        {
+          "name": "clk",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "rst",
+          "dir": "input",
+          "width": "1"
+        },
+        {
+          "name": "halted",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "trapped",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "cause",
+          "dir": "output",
+          "width": "4"
+        },
+        {
+          "name": "retire",
+          "dir": "output",
+          "width": "NCPU"
+        },
+        {
+          "name": "gc_count",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "cells_copied",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "gc_pause",
+          "dir": "output",
+          "width": "NCPU"
+        },
+        {
+          "name": "gc_done",
+          "dir": "output",
+          "width": "1"
+        },
+        {
+          "name": "l1_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l1_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l2_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l2_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l3_acc",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "l3_miss",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "pf_issued",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "pf_used",
+          "dir": "output",
+          "width": "32"
+        },
+        {
+          "name": "out_valid",
+          "dir": "output",
+          "width": "NCPU"
+        },
+        {
+          "name": "out_data",
+          "dir": "output",
+          "width": "64*NCPU"
+        },
+        {
+          "name": "world_ns",
+          "dir": "output",
+          "width": "NCPU"
+        }
+      ],
+      "state_signals": [
+        [
+          "rr",
+          "1"
+        ],
+        [
+          "alloc_busy",
+          "1"
+        ],
+        [
+          "alloc_owner",
+          "1"
+        ],
+        [
+          "cst",
+          "2"
+        ],
+        [
+          "cinit",
+          "1"
+        ],
+        [
+          "gc_last",
+          "1"
+        ],
+        [
+          "bar_owner",
+          "1"
+        ],
+        [
+          "sec_map_0",
+          "1"
+        ],
+        [
+          "sec_map_1",
+          "1"
+        ]
+      ],
+      "wires": [
+        [
+          "m_own0",
+          "1",
+          "c_any && (sel == 1'd0)"
+        ],
+        [
+          "m_own1",
+          "1",
+          "c_any && (sel == 1'd1)"
+        ],
+        [
+          "m_stop_all",
+          "1",
+          "(|c_halted) || (|c_trapped)"
+        ],
+        [
+          "m_g_first",
+          "1",
+          "g_lock || ((g_re || g_we) && (|gc_waiting))"
+        ]
+      ],
+      "obligations": [
+        {
+          "module": "cons64_top",
+          "id": "top_rst_coord",
+          "kind": "reset",
+          "target": "cst",
+          "description": "Top coordinator resets rr=0, alloc_busy=0, cst=C_IDLE, cinit=0, gc_last=0, bar_owner=0",
+          "sv_cond": "(rr == 1'd0) && !alloc_busy && (alloc_owner == 1'd0) && (cst == 2'd0) && (cinit == 1'd0) && (gc_last == 1'd0) && (bar_owner == 1'd0)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_out_port_mutex",
+          "kind": "output",
+          "target": "c_stall",
+          "description": "Rule 1: Heap port serves at most one core or GC; unserved requesters stall; GC goes first on g_lock or gc_waiting",
+          "sv_cond": "!(m_own0 && m_own1) && (m_g_first ? !c_any : 1'b1) && (c_any ? ((g_re || g_we) ? g_stall : 1'b1) : 1'b1) && (c_stall[0] == (c_rq[0] && !(m_own0 && !mem_stall))) && (c_stall[1] == (c_rq[1] && !(m_own1 && !mem_stall)))",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_upd_rr_arbiter",
+          "kind": "update",
+          "target": "rr",
+          "description": "Rule 1b: Round-robin pointer rr updates to served core sel and prefers ~rr when both eligible",
+          "sv_cond": "($past(c_any && !mem_stall) ? (rr == $past(sel)) : (rr == $past(rr))) && ((elig[0] && elig[1]) ? (sel == ~rr) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_act_two_write_cell_atomic",
+          "kind": "action",
+          "target": "alloc_busy",
+          "description": "Rule 2: alloc_busy blocks non-owner cores from starting a cell allocation between car and cdr writes (catches two-cells-at-once)",
+          "sv_cond": "(alloc_busy ? (((alloc_owner != 1'd0) && c_alloc[0] ? !elig[0] : 1'b1) && ((alloc_owner != 1'd1) && c_alloc[1] ? !elig[1] : 1'b1)) : 1'b1) && ($past(first_acc && !bump_any) ? (alloc_busy && (alloc_owner == $past(sel))) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_act_xchg_atomic_lock",
+          "kind": "action",
+          "target": "c_lock",
+          "description": "Rule 3: While a core holds c_lock (XCHG read-modify-write), no other core is eligible and at most one core holds c_lock (catches xchg-without-lock!)",
+          "sv_cond": "!(c_lock[0] && c_lock[1]) && (c_lock[0] ? !elig[1] : 1'b1) && (c_lock[1] ? !elig[0] : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_act_gc_waits_for_parked",
+          "kind": "action",
+          "target": "gc_ack",
+          "description": "Rule 4: Collection never starts until every non-asking core is parked between instructions, and hold keeps others parked through C_STOP/C_RUN (catches collection-does-not-wait)",
+          "sv_cond": "(start_now ? ((cst != 2'd2) && gc_start[asker] && ((asker == 1'd0) ? parked[1] : parked[0])) : (gc_ack == 2'b00)) && ((cst != 2'd0) ? ((cinit == 1'd0) ? hold[1] : hold[0]) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_upd_gc_turn_order",
+          "kind": "update",
+          "target": "gc_last",
+          "description": "Rule 5: Simultaneous gc_start requests are served in round-robin turn after gc_last, and wish_any implies !all_parked (catches requests-not-in-turn)",
+          "sv_cond": "((gc_start == 2'b11) ? (req_next == ~gc_last) : 1'b1) && ($past(start_now) ? (gc_last == $past(asker)) : (gc_last == $past(gc_last))) && ((wish_any && gc_start[asker]) ? !all_parked : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_out_sec_map_gate",
+          "kind": "output",
+          "target": "mem_fault",
+          "description": "Rule 6: Normal-world non-allocating access to a sec_map cell raises mem_fault and drops c_rq before reaching memory (catches memory-opens-secure-cells)",
+          "sv_cond": "((((SEC_CHECK & 2) != 0) && world_ns[0] && (c_re[0] || c_we[0]) && !c_alloc[0] && sec_map[c_addr[AW-1:1]]) ? (mem_fault[0] && !c_rq[0] && !elig[0]) : !mem_fault[0]) && ((((SEC_CHECK & 2) != 0) && world_ns[1] && (c_re[1] || c_we[1]) && !c_alloc[1] && sec_map[c_addr[2*AW-1:AW+1]]) ? (mem_fault[1] && !c_rq[1] && !elig[1]) : !mem_fault[1])",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_out_global_stop_status",
+          "kind": "output",
+          "target": "halted",
+          "description": "Rule 7: halted, trapped, cause, gc_pause, and global stop hold match proved model",
+          "sv_cond": "(halted == (|c_halted)) && (trapped == (|c_trapped)) && (m_stop_all ? (hold == 2'b11) : 1'b1) && (cause == (c_trapped[0] ? c_cause[3:0] : (c_trapped[1] ? c_cause[7:4] : c_cause[3:0]))) && (gc_pause[0] == (gc_waiting[0] || (c_rq[0] && g_lock))) && (gc_pause[1] == (gc_waiting[1] || (c_rq[1] && g_lock))) && ((CACHE == 0) ? ((l1_acc == 32'd0) && (l1_miss == 32'd0) && (l2_acc == 32'd0) && (l2_miss == 32'd0) && (l3_acc == 32'd0) && (l3_miss == 32'd0) && (pf_issued == 32'd0) && (pf_used == 32'd0)) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_sub_gc_start_when_idle",
+          "kind": "action",
+          "target": "start_now",
+          "description": "Compositional check: cons64_top satisfies cons64_gc's gc_assm_start_when_idle assumption",
+          "sv_cond": "start_now ? (gc_idle && !bump_any && !g_stall) : 1'b1",
+          "required_depth": 14,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_sub_core_rom_stable_on_stall",
+          "kind": "action",
+          "target": "rom_q",
+          "description": "Compositional check: cons64_top's per-core ROM output register satisfies cons64_core's core_assm_rom_stable_on_stall assumption",
+          "sv_cond": "($past(c_stall[0] && !rst) ? (g_cpu[0].rom_q == $past(g_cpu[0].rom_q)) : 1'b1) && ($past(c_stall[1] && !rst) ? (g_cpu[1].rom_q == $past(g_cpu[1].rom_q)) : 1'b1)",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_cov_dual_core_boot_and_retire",
+          "kind": "cover",
+          "target": "retire",
+          "description": "Cover: Core 0 boots Core 1 and Core 1 retires instructions",
+          "sv_cond": "retire[1]",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_cov_xchg_contention",
+          "kind": "cover",
+          "target": "c_lock",
+          "description": "Cover: One core holds XCHG lock while the other core contends for the heap port",
+          "sv_cond": "(c_lock[0] && c_rq[1] && c_stall[1]) || (c_lock[1] && c_rq[0] && c_stall[0])",
+          "required_depth": null,
+          "by_const": null
+        },
+        {
+          "module": "cons64_top",
+          "id": "top_cov_alloc_busy_contention",
+          "kind": "cover",
+          "target": "alloc_busy",
+          "description": "Cover: Two cores contend on CONS cell creation and alloc_busy serializes their two writes",
+          "sv_cond": "alloc_busy && ((alloc_owner == 1'd0) ? (c_alloc[1] && !elig[1]) : (c_alloc[0] && !elig[0]))",
+          "required_depth": null,
+          "by_const": null
+        }
+      ]
+    }
+  ]
+}

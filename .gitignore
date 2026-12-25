@@ -7,3 +7,5 @@ verif/failures/
 verif/coverage.txt
 layout/runs/
 .claude/
+formal/build/
+formal/lean/.lake/

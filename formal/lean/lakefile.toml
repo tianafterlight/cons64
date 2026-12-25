@@ -1,0 +1,10 @@
+name = "Cons64Formal"
+version = "0.1.0"
+defaultTargets = ["Cons64Formal", "cons64formal"]
+
+[[lean_lib]]
+name = "Cons64Formal"
+
+[[lean_exe]]
+name = "cons64formal"
+root = "Main"
