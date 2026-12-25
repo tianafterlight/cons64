@@ -1,0 +1,22 @@
+[tasks]
+check
+cover
+
+[options]
+check: mode prove
+check: depth 14
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -sv cons64_stride_bound_dut.sv cons64_stride_assumptions.sv
+hierarchy -check -top cons64_stride -chparam AW 6 -chparam PCW 8 -chparam LINE_WORDS 4 -chparam ENTRIES 4 -chparam DIST 2
+prep -top cons64_stride
+
+[files]
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/rtl/cons64_defs.vh
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/formal/generated/cons64_stride_bound_dut.sv
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/formal/generated/cons64_stride_assumptions.sv

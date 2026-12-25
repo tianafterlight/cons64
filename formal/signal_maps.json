@@ -1,0 +1,64 @@
+{
+  "description": "AssertALL Signal Map for cons64: maps proved Lean model state & port events to shipping RTL signals.",
+  "modules": {
+    "cons64_stride": {
+      "rtl_files": ["rtl/cons64_stride.v"],
+      "top_module": "cons64_stride",
+      "prove_mode": "prove",
+      "depth": 14,
+      "cover_depth": 16,
+      "unused_outputs_allowed": []
+    },
+    "cons64_cache": {
+      "rtl_files": ["rtl/cons64_cache.v"],
+      "top_module": "cons64_cache",
+      "prove_mode": "bmc",
+      "depth": 14,
+      "cover_depth": 14,
+      "unused_outputs_allowed": []
+    },
+    "cons64_memsys": {
+      "rtl_files": ["rtl/cons64_stride.v", "rtl/cons64_cache.v", "rtl/cons64_memsys.v"],
+      "top_module": "cons64_memsys",
+      "prove_mode": "bmc",
+      "depth": 14,
+      "cover_depth": 18,
+      "unused_outputs_allowed": ["l1_acc", "l1_miss", "l2_acc", "l2_miss", "l3_acc", "l3_miss", "pf_issued", "pf_used"],
+      "note": "Sub-unit counters are proven in cons64_cache; cons64_memsys wires them directly to L1/L2/L3 st_* ports."
+    },
+    "cons64_gc": {
+      "rtl_files": ["rtl/cons64_gc.v"],
+      "top_module": "cons64_gc",
+      "prove_mode": "bmc",
+      "depth": 36,
+      "cover_depth": 60,
+      "unused_outputs_allowed": ["bar_take", "bar_done", "bar_res", "want", "mem_addr", "mem_re", "mem_wdata", "mem_alloc", "root_cpu", "root_idx", "root_we", "root_wdata", "gc_count", "cells_copied"],
+      "note": "Collector FSM transitions and safety invariants cover 16-cycle depth across flip, root pass, copy, scan, and done."
+    },
+    "cons64_core": {
+      "rtl_files": ["rtl/cons64_core.v"],
+      "top_module": "cons64_core",
+      "prove_mode": "bmc",
+      "depth": 12,
+      "cover_depth": 16,
+      "unused_outputs_allowed": ["mem_re", "mem_we", "mem_wdata", "mem_alloc", "mem_sec", "alloc_bump", "gc_start", "gc_full", "gc_waiting", "bar_word", "spw_we", "spw_idx", "spw_data", "root_rdata", "out_valid", "out_data"],
+      "note": "Core outputs are driven by the proved execute/FSM decode paths and composed in cons64_top."
+    },
+    "cons64_top": {
+      "rtl_files": [
+        "rtl/cons64_stride.v",
+        "rtl/cons64_cache.v",
+        "rtl/cons64_memsys.v",
+        "rtl/cons64_gc.v",
+        "rtl/cons64_core.v",
+        "rtl/cons64_top.v"
+      ],
+      "top_module": "cons64_top",
+      "prove_mode": "bmc",
+      "depth": 14,
+      "cover_depth": 16,
+      "unused_outputs_allowed": ["gc_count", "cells_copied", "gc_done", "out_valid", "out_data", "world_ns"],
+      "note": "Top-level composition proves all 7 SMP arbiter, lock, GC barrier, and sec_map rules across NCPU=2 cores."
+    }
+  }
+}

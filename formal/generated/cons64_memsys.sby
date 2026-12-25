@@ -1,0 +1,25 @@
+[tasks]
+check
+cover
+
+[options]
+check: mode bmc
+check: depth 14
+cover: mode cover
+cover: depth 18
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -sv cons64_stride.v cons64_cache.v cons64_memsys_bound_dut.sv cons64_memsys_assumptions.sv
+hierarchy -check -top cons64_memsys -chparam AW 5 -chparam PCW 8 -chparam CACHE 1 -chparam PREFETCH 1 -chparam LINE_WORDS 2 -chparam L1_SETS 2 -chparam L1_WAYS 2 -chparam L2_SETS 2 -chparam L2_WAYS 2 -chparam L2_LAT 1 -chparam L3_SETS 4 -chparam L3_WAYS 2 -chparam L3_LAT 1 -chparam MEM_LAT 2 -chparam PF_DIST 2
+prep -top cons64_memsys
+memory_map
+
+[files]
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/rtl/cons64_defs.vh
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/rtl/cons64_stride.v
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/rtl/cons64_cache.v
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/formal/generated/cons64_memsys_bound_dut.sv
+/Users/trickyhuangshen/.gemini/antigravity/scratch/cons64/formal/generated/cons64_memsys_assumptions.sv
